@@ -449,7 +449,7 @@ return function(fields)
             greed.apply(value.greed)
             commit(value, tick, ack)
             appliedLocations = locationIdentity(value.locations)
-            return true
+            return true, value.modStates
         end
         local function actorPose(player)
             local hash = deps.hash(player)

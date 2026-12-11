@@ -2,6 +2,30 @@
 
 **Seamless Coop 安装与升级**：使用 [GitHub Release](https://github.com/Lceoliu/Isaac-Seamless-Coop/releases/latest) 的 Windows 安装器；工坊不分发本平台。反馈请到 [Issues](https://github.com/Lceoliu/Isaac-Seamless-Coop/issues)，不要公开账号信息或完整网络日志。文中有关上游工坊或上游服务的说明不适用于本发行版。
 
+## 安装包里的脚本分别做什么？
+
+完整解压安装包后，Windows 玩家可以按需要双击根目录的 `.cmd` 文件。Linux 和 Steam Deck 玩家在终端运行 `install.py`。
+
+| 玩家运行的脚本 | 用途 |
+| --- | --- |
+| `Install.cmd` | 在 Windows 上安装或修复 Isaac LAN。按提示选择实际启动的 `isaac-ng.exe`。 |
+| `Uninstall.cmd` | 从所选游戏目录卸载 Isaac LAN，保留会话数据和日志。 |
+| `Diagnose-Startup.cmd` | 游戏中缺少局域网入口时，检查当前进程或录制下一次启动，自动打开带处理办法的中文报告。 |
+| `Analyze-Startup-Trace.cmd` | 重读已保存的启动录制。双击分析本机最近一次录制，把指定的 `startup.pml` 拖到脚本上可分析那一份。 |
+| `Collect-Steam-Logs.cmd` | Steam 邀请、建房、加入或连接异常时，收集本机联机日志，在 Windows「下载」目录生成可反馈的 ZIP。 |
+| `install.py` | 在 Linux／Steam Deck 上为 Proton 版安装、卸载或查询状态。用 `--game-directory` 指定游戏目录，`--mode` 可选 `Install`、`Uninstall` 或 `Status`。 |
+
+下列 PowerShell 脚本由上述 Windows 入口自动调用。
+
+| 自动调用的脚本 | 用途 |
+| --- | --- |
+| `install.ps1` | 执行 Windows 安装和卸载，核对游戏目录、安装记录及文件归属。 |
+| `collect_steam_logs.ps1` | 读取近期启动及联机日志，整理 Steam 连接事件与线路采样并生成反馈 ZIP。 |
+| `startup-diagnostics/Capture.ps1` | 调度当前进程检查、启动录制或已有录制回放，保存并打开报告。 |
+| `startup-diagnostics/Report.ps1` | 汇总游戏进程、模块路径、Windows 事件和启动日志，生成中文报告。 |
+| `startup-diagnostics/Findings.ps1` | 核对安装文件、进程策略、DLL 访问顺序和菜单错误，给出诊断结论及处理办法。 |
+| `startup-diagnostics/ReplayFacts.ps1` | 随录制保存进程快照，回放时核对录制标记、游戏路径、PID 和启动时间。 |
+
 ## Q：安装或卸载报错怎么办？
 
 A：脚本会输出 `Seamless Coop [错误类别]`、具体原因和 `Next step` 处理建议。按错误类别处理：
@@ -24,6 +48,22 @@ A：脚本会输出 `Seamless Coop [错误类别]`、具体原因和 `Next step`
 
 卸载优先按游戏目录的安装记录清理。记录缺失时，用包内的 SHA-256 清单识别手动复制的 DLL。即使缺少安装包里的 DLL 和检查程序，或已从游戏目录移走 `isaac-ng.exe`，也能卸载。卸载会跳过已删除的文件，列出并保留无法确认归属的文件，保留会话数据和日志。重复运行可正常结束。安装或卸载写入失败时会逐个恢复旧文件，恢复失败时保留全部备份。
 
+## ARM64 设备使用 Proton 时，装好 Mod 后启动黑屏怎么办？
+
+在安卓 **DroidDeck** 上，如果游戏停在 Steam 标志或退回游戏库，打开 DroidDeck 中《以撒的结合》的启动设置，选择「组件 → FEX 预设 → 稳定性（Stability）」。使用「性能 + TSO」预设时，即使在 Steam 启动项中设置了 `STEAM_FEX_MULTIBLOCK=0`，多基本块翻译仍会开启。[DroidDeck 的 FEX 预设](https://github.com/Droid-Deck/DroidDeck/blob/ed763ecb9b1c3f1c7183acb1c6594eb1c429b84c/app/src/main/java/com/droiddeck/launcher/core/FexPreset.kt#L14-L18)
+
+选好「稳定性」后，在 Steam 库中打开本游戏的「属性 → 通用 → 启动选项」，填入下面这行以加载 Isaac LAN。
+
+```text
+WINEDLLOVERRIDES="winmm=n,b" %command%
+```
+
+在其他使用 FEX 的 ARM64 Proton 环境中，用下面这行启动游戏，同时关闭多基本块翻译并加载 Isaac LAN。
+
+```text
+STEAM_FEX_MULTIBLOCK=0 WINEDLLOVERRIDES="winmm=n,b" %command%
+```
+
 ## 如何邀请 Steam 好友，遇到问题怎么收集日志？
 
 双方安装相同构建的 Isaac LAN 并从 Steam 启动游戏。房主选好存档，进入「联机模式 → Steam 联机 → 创建私人房间」，在大厅「Steam 房间 → 邀请 Steam 好友」选择好友。房主也可以在这里把可见性改为公开，让客机从「公开房间」加入。列表在人数右侧显示 Steam 对你到房主的估算延迟，按延迟从低到高排列。暂时没有估算的房间显示 `--ms`，排在最后。
@@ -35,19 +75,14 @@ A：脚本会输出 `Seamless Coop [错误类别]`、具体原因和 `Next step`
 A：退出游戏，在 Steam 库中右键《以撒的结合》，选择「管理 → 浏览本地文件」。
 
 1. 找到 `isaac-ng.exe`，查看同一目录下有没有 `winmm.dll`。如果缺少，重新运行安装包里的 `Install.cmd`，选择这里的 `isaac-ng.exe`。
-2. 如果 `winmm.dll` 已经在游戏目录，右键 `isaac-ng.exe`，打开「属性 → 兼容性」，尝试勾选 **「禁用全屏优化」** 并点击「应用」。[微软全屏优化设置说明](https://devblogs.microsoft.com/directx/demystifying-full-screen-optimizations/)
+2. 右键 `isaac-ng.exe`，打开「属性 → 兼容性」，检查 **「禁用全屏优化」**，再打开「更改所有用户的设置」检查同一项。在哪一处已勾选，就在哪一处取消勾选并保存。
+3. 在 Steam 客户端左上角选择「Steam → 退出」，等客户端完全关闭后重新打开 Steam。也可以直接重启电脑。
 
-从 Steam 库重新启动游戏并选择存档。打开「联机模式（Online）→ 局域网联机」。忏悔在 Steam 联机不可用时会直接显示「创建房间」和「加入房间」。
+从 Steam 库启动游戏，选择存档后打开「联机模式（Online）→ 局域网联机」。忏悔在 Steam 联机不可用时会直接显示「创建房间」和「加入房间」。
 
-如果仍找不到入口，让游戏停在主菜单，在开始菜单中打开 **Windows PowerShell (x86)**，粘贴下面的命令查看游戏加载的 DLL 路径。[微软 PowerShell 命令说明](https://learn.microsoft.com/zh-cn/powershell/module/microsoft.powershell.management/get-process?view=powershell-5.1)
+如果仍找不到入口，双击解压目录里的 **`Diagnose-Startup.cmd`**。游戏已停在菜单时，工具会直接检查这次启动。要查明 Windows 如何选择 `winmm.dll`，先退出游戏再双击，按窗口提示允许微软 Process Monitor 录制，然后从 Steam 启动游戏并停在缺少入口的菜单。首次录制需要联网下载微软工具，录制约 90 秒。
 
-```powershell
-Get-Process isaac-ng -Module |
-    Where-Object { $_.ModuleName -in 'winmm.dll', 'isaac_lan_probe.dll' } |
-    Select-Object -ExpandProperty FileName
-```
-
-正常时会列出两份 `winmm.dll`，一份在游戏目录，一份在 Windows 系统目录，还会列出 `isaac_lan_probe.dll`。如果只列出系统目录下的 `winmm.dll`，说明这次启动跳过了 Isaac LAN 加载器。反馈时可附上命令输出。
+打开的中文报告会列出结果、依据和处理办法。同时看到游戏目录和系统目录的 `winmm.dll`，以及联机主体 `isaac_lan_probe.dll`，是正常的加载结果。需要反馈时可发送 `诊断报告.txt`。要重读本机上次录制，双击 **`Analyze-Startup-Trace.cmd`**，也可以把已有的 `startup.pml` 拖到这个入口上。
 
 ## Q：切换忏悔和忏悔＋需要重装吗？
 
@@ -73,7 +108,7 @@ A：不会。
 
 ## Q：能保存续玩吗？
 
-A：可以，需原房主、原存档栏、原人数、原加入顺序和匹配的扩展构建。临时挑战不能续玩。
+A：可以。全员更新到同一版 Isaac LAN 后也能续玩。原房主使用原存档栏，全员用原来的联机方式回到大厅，准备后选择「继续上次联机」。忏悔和忏悔＋的联机存档各自使用对应的游戏版本。有玩家身份记录的存档允许队友按任意顺序加入，各自取回原角色、道具和进度。Steam 使用原账号，局域网使用各端原来的 `isaac-lan/player-id.txt`。没有身份记录的旧存档仍需按原顺序加入。临时挑战不能续玩。
 
 ## Q：客机掉线能重连吗？
 

@@ -208,7 +208,7 @@ ctest --test-dir build-win32 --output-on-failure
 
 测试程序不带用例名时运行全部传输测试，通过标记为 `ALL STATE TRANSPORT TESTS PASSED`。
 
-Steam 房间的离线用例是 `net.steam-rooms`、`net.account-transport` 和 `bridge.steam-menu`。单账号实测时，在隔离目录中放入 `isaac_lan_steam_test.exe`、待验证游戏自带的 `steam_api.dll` 和内容为 `250900` 的 `steam_appid.txt`，登录 Steam 并运行 `isaac_lan_steam_test.exe single-account`。该用例创建私人房间，验证公开列表、开局后的好友连接信息、原账号重建 P2P 连接和离开后的清理。双账号实测时，分别让原客机离开大厅和关闭游戏，再从房主的 Steam 好友列表邀请，核对原角色和房主当前房间。跨网验证使用两账号，在同一对网络上分别关闭、开启加速器，按 `steam_route`、`pop`、`rtt_ms`、`max_jitter_us` 和 `delivery_quality` 比较实际路径和质量。负值表示 Steam 尚无该项读数。
+Steam 房间的离线用例是 `net.steam-rooms`、`net.account-transport` 和 `bridge.steam-menu`。单账号实测时，在隔离目录中放入 `isaac_lan_steam_test.exe`、待验证游戏自带的 `steam_api.dll` 和内容为 `250900` 的 `steam_appid.txt`，登录 Steam 并运行 `isaac_lan_steam_test.exe single-account`。该用例创建私人房间，验证公开列表、开局后的好友连接信息、原账号重建 P2P 连接和离开后的清理。双账号实测时，在进行中的对局短暂断开客机网络，房主换房后恢复网络，核对客机自动回到原席位、保留独立道具并进入房主当前房间。再分别验证客机离开大厅和关闭游戏后通过 Steam 好友邀请回到原局。跨网验证使用两账号，在同一对网络上分别关闭、开启加速器，按 `steam_route`、`pop`、`rtt_ms`、`max_jitter_us` 和 `delivery_quality` 比较实际路径和质量。负值表示 Steam 尚无该项读数。
 
 版本准入的定向检查为可移植的 `net.compatibility-codec`，Windows 的 `net.handshake`、`net.compatibility-versions`、`net.compatibility-rejoin`、`net.compatibility-wire`，以及菜单的 `bridge.challenge_menu`。覆盖完整版本号和 DLL 指纹、不同协议的前置交换、旧版／缺失／畸形报文、拒绝后的席位清理、原身份重连，以及双方版本与长版本号的错误显示。网络检查使用真实 ENet 回环连接，不启动游戏。
 
@@ -267,7 +267,7 @@ python tools/engine_test.py run special-routes -- \
 
 `action-prediction` 用正常客机输入和实际拾取覆盖主动、卡牌、正负药丸、道具／饰品／卡牌／药丸拾取及举起类主动，核对房主使用回调、拾取结果、两端动作姿态和客机连续帧移动。`--latency-ms 75` 为两个方向各增加 75 ms；延迟中继本身增加约 150 ms RTT。它检查动作期间及结束后的移动连续性，不预测道具效果或提前确认拾取。
 
-`input-response` 的通过标准同时要求同帧输入、纠偏速度上限和松键时超出惯性与修正预算的额外位移；旧采样缺少 `correction_step` 时不能计为该标准通过。相关离线检查为 `bridge.prediction` 和 `tests/test_input_response_analysis.py`；前者还覆盖持续断流后的移动制动与新确认后的恢复。`presentation.entity-visuals` 检查动画／高度的外推边界、后续确认与实体替换；录帧用于外观审阅，开启录帧时的耗时不能作为独立性能基准。
+`input-response` 以测试手柄实际注入的方向和时间为基准，逐帧比较客机本地预览、发往房主的输入和角色位移。报告记录注入到预览的 P95 与最大耗时、急转后首次反向位移的耗时，以及松键首帧的惯性与纠偏。60 Hz 和 30 Hz 发送均要求预览在首个观测帧生效，每次急转都须在下次方向变化前出现反向位移。旧采样仍可读取，缺少 `correction_step` 的记录无法验证纠偏上限。相关离线检查为 `bridge.prediction` 和 `tests/test_input_response_analysis.py`；前者还覆盖持续断流后的移动制动与新确认后的恢复。`presentation.entity-visuals` 检查动画／高度的外推边界、后续确认与实体替换；录帧用于外观审阅，开启录帧时的耗时不能作为独立性能基准。
 
 `motion` 在固定房间检查连续移动、障碍物接触及拆除后的通行；夹具临时关闭并锁住出口，核对两端始终位于起始房间和维度，结束时恢复门状态。意外换房直接报告房间前提失效，不继续使用原房间的障碍物断言。
 

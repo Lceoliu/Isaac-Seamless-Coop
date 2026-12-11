@@ -14,7 +14,9 @@
 
 [双房间探针](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/src/engine/versions/repentance_plus/room_probe.cpp) 持有诊断实验的后台房间与计数，保留原生分配／构造／析构／删除和名单借用边界。正式房间调度优先，只有未接管且显式创建实验房间时才执行探针。探针的前台名单临时裁剪和后台房间作用域均在返回及 C++ 异常时恢复；它只用于两个普通玩家、无转场的内部夹具，不是生产房间调度能力。
 
-## Steam 大厅成员变化
+## Steam 大厅邀请与成员变化
+
+《忏悔+》J514 的邀请通知向游戏传入借用的大厅引用和上下文。后端以 Steam 大厅对象的虚表识别类型，从对象 `+0x10` 读取 64 位房间 ID。只有 Steam 元数据标明该房间属于 Isaac LAN 时，运行中的邀请才由 Mod 单独处理。其余通知连同原始参数交给游戏。通过邀请启动时，选档部件可以同时持有同一大厅。Mod 确认房间归属后，核对部件中待处理的房间 ID，再调用原生 `FileSelect.SetLobby` 传入空引用，由部件释放自己的引用。选档与普通联机的处理仍由游戏负责。[J514 会话绑定](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/src/engine/versions/repentance_plus/session_backend.cpp)
 
 《忏悔+》和 Mod 共用 Steam 回调。游戏收到大厅成员变化后，先将 Steam 大厅 ID 解析为原版大厅引用。J514 的成员处理入口采用 x86 stdcall，依次接收借用的大厅引用、成员 ID 指针和变化类型。引用中的 `+0x4` 是原版大厅对象。此字段为空时，后端直接返回。有对象时，三个参数原样交回游戏，仍由游戏检查当前大厅。引用的释放由调用方负责。该入口与会话 Hook 一起校验和安装。[J514 会话绑定](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/src/engine/versions/repentance_plus/session_backend.cpp)
 
@@ -268,7 +270,7 @@ Lua `SetStage` 不能提供原生过场中延迟选层所需的来源房间；�
 
 联机拦截 `Manager::SaveGame` 的文件写入时仍执行 `Game::CaptureState`。采集包含原生玩家离房清理，调用方随后恢复进房临时效果；两者必须配对。捕获结果只保存在原生 GameState 中，单人存档由会话备份保护，联机退出写入独立会话存档。个人进度合并完成后，`session::persistProgress` 按原生顺序调用 `Progress::SaveCloud`（RVA `0x53e380`）和 `Progress::SaveFile`（RVA `0x53e9a0`），两者均为 `thiscall void(Manager+0x14)`，由原生打开并关闭流；不能直接调用需要已打开流的 `Serialize`。该接口只保存当前存档槽的进度，不分配角色或写入局内存档。
 
-存档编解码共用后端的 [x86 内存流](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/src/engine/versions/common/save_stream.h)，忏悔＋默认状态为 `Manager+0xfcc`，临时流字段为 `GameState+0x1ff4c`。读取入口 `0x5e4280` 为 `thiscall bool(GameState*, Context*, bool)`，联机传入 `false`；此参数不能套用于忏悔。解码期间[临时清空四个存档文件名槽](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/src/engine/versions/common/save_file_names.h)，阻止原生读档错误清理使用单人文件路径；返回时恢复原生字符串与流指针。输出限制为 8 MiB，短读、越界和写入只读流均使操作失败；部分 GameState 内容不回滚。
+存档编解码共用后端的 [x86 内存流](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/src/engine/versions/common/save_stream.h)，忏悔＋可读取版本号为 155 至 170 的 `ISAACNG_GSR` 存档头，检查头部只读输入字节。默认状态为 `Manager+0xfcc`，临时流字段为 `GameState+0x1ff4c`。读取入口 `0x5e4280` 为 `thiscall bool(GameState*, Context*, bool)`，联机传入 `false`；此参数不能套用于忏悔。解码期间[临时清空四个存档文件名槽](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/src/engine/versions/common/save_file_names.h)，阻止原生读档错误清理使用单人文件路径；返回时恢复原生字符串与流指针。输出限制为 8 MiB，短读、越界和写入只读流均使操作失败；部分 GameState 内容不回滚。
 
 忏悔＋在 RVA `0x57166d` 观察游戏通过通关资格检查后、调用 `RecordCharacterCompletion` 前的名单。事件来自 `[EBP+8]`，EDI 为原版选定的角色，EBX 为当前原生名单索引。后端校验名单边界，通过该角色对象的逻辑控制器取得联机席位。事件范围为 0–14，角色为 0–40，难度为 0–3。描述表位于 RVA `0x85e420`，每名角色 18 对计数和成就编号。可写进度下的重复通关同样通知所属席位。观察边界恢复寄存器、标志和浮点状态后继续原生调用，运行层只接收席位和奖励编号。[忏悔＋会话适配](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/src/engine/versions/repentance_plus/session_backend.cpp)
 

@@ -2,6 +2,7 @@
 #include "net/protocol.h"
 #include "net/latency.h"
 #include "net/compatibility.h"
+#include "net/player_roster.h"
 #include <memory>
 #include <optional>
 
@@ -30,13 +31,15 @@ class Session {
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
     bool host(std::uint16_t port, const std::string& fingerprint, const std::string& mods = {},
-              const LobbyAccess& access = {}, std::shared_ptr<DatagramRoute> route = {});
+              const LobbyAccess& access = {}, std::shared_ptr<DatagramRoute> route = {},
+              const std::string& identity = {});
     bool join(const std::string& address, std::uint16_t port, const std::string& fingerprint,
               const std::string& identity = {}, const std::string& mods = {},
               const LobbyAccess& access = {}, std::shared_ptr<DatagramRoute> route = {});
     bool reconnect();
     const std::shared_ptr<DatagramRoute>& route() const;
     std::span<const std::string> accountSeats() const;
+    PlayerRoster playerRoster() const;
     void poll();
     void close();
     void finish();
@@ -44,7 +47,7 @@ class Session {
     // connected participant has finished its native ending/exit boundary.
     bool returnToLobby();
     void abort(const std::string& reason);
-    bool start(const Start& settings);
+    bool start(const Start& settings, const std::optional<PlayerRoster>& savedRoster = {});
     // Admit waiting guests from a native current-floor save. Loading never
     // stalls the live session; the first live view uses the host's latest room.
     bool checkpoint(const Start& settings, std::uint32_t firstTick);

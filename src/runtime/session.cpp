@@ -3,6 +3,7 @@
 #include "runtime/session.h"
 #include "runtime/session_state.h"
 #include "runtime/session_store.h"
+#include "runtime/local_player_id.h"
 #include "runtime/input_schedule.h"
 #include "compat/challenges/external.h"
 #include "compat/challenges/aim_rotation.h"
@@ -35,7 +36,6 @@
 // netfix-seam:end S196
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <chrono>
 #include <optional>
 #include <random>
@@ -1117,8 +1117,14 @@ int host(lua_State* L) {
         return 1;
     }
     newSession(fingerprint);
-    lua.pushBoolean(L, session->host(static_cast<std::uint16_t>(port), sessionFingerprint, mods,
-                                     personalAccess()));
+    try {
+        const auto id = localPlayerId(archivePath().parent_path() / L"player-id.txt");
+        lua.pushBoolean(L, session->host(static_cast<std::uint16_t>(port), sessionFingerprint, mods,
+                                         personalAccess(), {}, id));
+    } catch (const std::exception& error) {
+        fail(error.what());
+        lua.pushBoolean(L, false);
+    }
     return 1;
 }
 int join(lua_State* L) {
@@ -1132,21 +1138,9 @@ int join(lua_State* L) {
     }
     newSession(fingerprint);
     try {
-        const auto path = archivePath().parent_path() / L"player-id.txt";
-        std::string identity;
-        std::ifstream file(path);
-        if (file)
-            file >> identity;
-        const bool joined = session->join(ip, static_cast<std::uint16_t>(port), sessionFingerprint,
-                                          identity, mods, personalAccess());
-        if (joined && identity.empty()) {
-            std::filesystem::create_directories(path.parent_path());
-            std::ofstream out(path, std::ios::trunc);
-            out << session->identity() << '\n';
-            if (!out)
-                throw std::runtime_error("Cannot preserve local rejoin identity");
-        }
-        lua.pushBoolean(L, joined);
+        const auto id = localPlayerId(archivePath().parent_path() / L"player-id.txt");
+        lua.pushBoolean(L, session->join(ip, static_cast<std::uint16_t>(port), sessionFingerprint,
+                                         id, mods, personalAccess()));
     } catch (const std::exception& error) {
         fail(error.what());
         lua.pushBoolean(L, false);
@@ -1170,6 +1164,8 @@ int poll(lua_State* L) {
     steamRooms.poll({ISAAC_LAN_VERSION, lan::runtimeFingerprint(fingerprint, luaVersion)},
                     !session || session->phase() == lan::Phase::lobby,
                     session ? session->accountSeats() : std::span<const std::string>{}, logger);
+    if (backend::clearFileSelectSteamInvite(steamRooms.invited()) && logger)
+        logger("steam_lobby=file_select_invite_routed");
     bool steamCreated = false;
     if (steamRooms.active() && !session) {
         newSession(fingerprint);
@@ -1196,6 +1192,9 @@ int poll(lua_State* L) {
         rejoinAt.reset();
         guestRecovery = false;
         session->abort(steamRooms.failure());
+    } else if (!session && guestRecovery && !steamRooms.recovering()) {
+        guestRecovery = false;
+        input::leaveLan();
     }
     if (session) {
         session->poll();
@@ -1290,7 +1289,7 @@ int poll(lua_State* L) {
     lua.setField(L, -2, "steamCreated");
     lua.pushBoolean(L, steamRooms.isPublic());
     lua.setField(L, -2, "steamPublic");
-    if (steamRooms.invited() && !rejoinAt) {
+    if (steamRooms.invited() && !rejoinAt && !steamRooms.recovering()) {
         lua.pushBoolean(L, steamRooms.invitedToCurrent() || lostSteamGuestAtMenu());
         lua.setField(L, -2, "steamInviteRejoin");
         lua.pushBoolean(L, backend::managerReady() && backend::gameReady() &&
@@ -1883,17 +1882,19 @@ int close(lua_State* L) {
     const bool retry = guestExit && canRecover &&
                        ((session->phase() == lan::Phase::failed && !guestRecovery) ||
                         (session->phase() == lan::Phase::closed && guestRecovery));
+    const bool steamRetry = retry && session->route() && steamRooms.beginRecovery();
     guestRecovery = gameExit && canRecover && (guestRecovery || retry);
     const bool returning = gameExit && view.playingEnding && !restartState.exiting && session &&
                            session->returnToLobby();
     const bool keep = gameExit && session &&
                       (returning || restartState.exiting ||
-                       session->phase() == lan::Phase::waiting || guestRecovery);
+                       session->phase() == lan::Phase::waiting || (guestRecovery && !steamRetry));
     if (returning || (gameExit && !restartState.exiting &&
                       (guestExit || (session && menu == frontend::LobbyMenu::steam))))
         frontend::returnToLobby(menu);
-    rejoinAt =
-        retry ? std::optional{InputClock::now() + std::chrono::milliseconds(250)} : std::nullopt;
+    rejoinAt = retry && !steamRetry
+                   ? std::optional{InputClock::now() + std::chrono::milliseconds(250)}
+                   : std::nullopt;
     // MC_PRE_GAME_EXIT runs before native Exit finishes saving/restoring its
     // co-op state. Keep the local baseline and serializer guard alive through
     // that tail; clearing them here lets shared progress be written afterward.
@@ -1920,7 +1921,10 @@ int close(lua_State* L) {
         if (!guestExit || !steamRooms.canRejoin())
             steamRooms.leave();
         session.reset();
-        input::leaveLan();
+        // The restored Steam session launches from the menu without a new user action
+        // to enable virtual controllers. Keep them through the automatic handoff.
+        if (!steamRetry)
+            input::leaveLan();
     }
     state = nullptr;
     launch = {};
@@ -1979,29 +1983,6 @@ int bridgeFailure(lua_State* L) {
     lua.pushBoolean(L, needsExit);
     return 1;
 }
-int exitEngine(lua_State* L) {
-    const bool save = lua.checkInteger(L, 1) != 0;
-    if (!view.gated || !session || session->phase() != lan::Phase::running) {
-        lua.pushBoolean(L, false);
-        return 1;
-    }
-    rooms::requestExit(save);
-    authorizedExit = true;
-    lua.pushBoolean(L, true);
-    return 1;
-}
-int savedState(lua_State* L) {
-    if (lua.getTop(L) == 0) {
-        const auto bytes = save::encode(executableImage);
-        lua.pushLString(L, reinterpret_cast<const char*>(bytes.data()), bytes.size());
-        return 1;
-    }
-    std::size_t size = 0;
-    const char* bytes = lua.checkString(L, 1, &size);
-    lua.pushBoolean(
-        L, save::decode(executableImage, {reinterpret_cast<const std::uint8_t*>(bytes), size}));
-    return 1;
-}
 int progressState(lua_State* L) {
     if (lua.getTop(L) == 0) {
         lan::Writer bytes(lan::Message::world);
@@ -2028,15 +2009,27 @@ int progressState(lua_State* L) {
 }
 int resumeSession(lua_State* L) {
     const auto saved = readArchive();
-    if (!session || !session->isHost() || !saved || saved->fingerprint != sessionFingerprint ||
-        saved->locations.size() != session->players() || session->rules().id != 0 ||
-        saved->settings.rules.transient) {
+    if (!saved || !save::supportsFormat(saved->game)) {
+        lua.pushBoolean(L, false);
+        lua.pushString(L, saved ? "game_format" : "archive");
+        return 2;
+    }
+    if (!session || !session->isHost() || saved->locations.size() != session->players() ||
+        session->rules().id != 0 || saved->settings.rules.transient) {
         lua.pushBoolean(L, false);
         return 1;
     }
     auto settings = saved->settings;
-    settings.snapshot = saved->encode();
-    lua.pushBoolean(L, session->start(settings));
+    try {
+        settings.snapshot = saved->encodeCheckpoint(sessionFingerprint);
+    } catch (const std::exception& error) {
+        if (logger)
+            logger("session_resume=FAILED " + std::string(error.what()));
+        lua.pushBoolean(L, false);
+        lua.pushString(L, "archive");
+        return 2;
+    }
+    lua.pushBoolean(L, session->start(settings, saved->roster));
     return 1;
 }
 int restoreRooms(lua_State* L) {
@@ -2058,12 +2051,17 @@ int savedInfo(lua_State* L) {
     lua.pushInteger(L, saved ? saved->settings.rules.options : 0);
     return 2;
 }
-lan::Archive captureCheckpoint() {
+lan::Archive captureArchiveMetadata() {
     lan::Archive archive;
     archive.fingerprint = sessionFingerprint;
     archive.settings = session->settings().metadata();
     archive.settings.progress = readProgress();
     archive.locations = rooms::captureLocations();
+    archive.roster = session->playerRoster();
+    return archive;
+}
+lan::Archive captureCheckpoint() {
+    auto archive = captureArchiveMetadata();
     if (archive.locations.size() != session->players())
         throw std::runtime_error("Cannot capture every player's floor location");
     for (unsigned slot = 1; slot < archive.locations.size(); ++slot)
@@ -2114,12 +2112,7 @@ void beforeExit(bool save) {
     saves.exitingArchive.reset();
     if (!saves.exitingHost || !save || saves.exitingTransient)
         return;
-    lan::Archive archive;
-    archive.fingerprint = sessionFingerprint;
-    archive.settings = session->settings().metadata();
-    archive.settings.progress = readProgress();
-    archive.locations = rooms::captureLocations();
-    saves.exitingArchive = std::move(archive);
+    saves.exitingArchive = captureArchiveMetadata();
 }
 void afterExit(bool save) {
     if (!saves.networkRun)
@@ -2178,7 +2171,8 @@ bool install(std::uintptr_t image, void (*log)(const std::string&), void (*halfU
                                     executeStart, startGame, update, consoleUpdate, consoleCommand,
                                     controls, executeMenu, requestRestart, completionAward,
                                     [] { return saves.localProgress.has_value(); }, largeFloor,
-                                    deleteThis, rewardChallenge});
+                                    deleteThis, rewardChallenge,
+                                    [](std::uint64_t id) { return steamRooms.ownsLobby(id); }});
 }
 void configureNetwork(unsigned hz) {
     inputHz = hz;
@@ -2541,9 +2535,9 @@ void updateCheckpoints() {
         const auto began = InputClock::now();
         const auto checkpoint = captureCheckpoint();
         const auto captured = InputClock::now();
-        auto settings = checkpoint.settings;
-        settings.snapshot = checkpoint.encode();
         if (rejoin) {
+            auto settings = checkpoint.settings;
+            settings.snapshot = checkpoint.encode();
             if (logger)
                 logger("checkpoint_capture bytes=" + std::to_string(settings.snapshot.size()) +
                        " capture_ms=" +
@@ -2558,7 +2552,8 @@ void updateCheckpoints() {
             publishingRejoin = false;
         }
         if (floorSave) {
-            const auto bytes = SessionStore(archivePath()).writeFloor(settings.snapshot);
+            const auto bytes =
+                SessionStore(archivePath()).writeFloor(checkpoint.encodeForStorage());
             if (logger)
                 logger("floor_save=COMPLETE stage=" + std::to_string(view.autosaveFloor->first) +
                        " bytes=" + std::to_string(bytes));
@@ -2648,8 +2643,6 @@ bool bind(lua_State* L, HMODULE module, isaac::lua::Version version) {
     function("net_fail", bridgeFailure);
     function("net_progress", progressState);
     function("progress_values", progressValues);
-    function("net_engine_exit", exitEngine);
-    function("net_saved_state", savedState);
     function("net_resume", resumeSession);
     function("net_restore_rooms", restoreRooms);
     function("net_saved_info", savedInfo);

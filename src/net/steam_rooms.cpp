@@ -17,6 +17,8 @@ constexpr char protocolKey[] = "il_protocol", versionKey[] = "il_version", build
 constexpr std::string_view reservedPrefix = "rejoin,";
 constexpr int maxListings = 50, equal = 0, worldwide = 3;
 constexpr auto callTimeout = std::chrono::seconds(25);
+constexpr auto listRefreshInterval = std::chrono::seconds(5);
+constexpr auto recoveryTimeout = std::chrono::seconds(90), retryInterval = std::chrono::seconds(2);
 constexpr auto estimateInterval = std::chrono::seconds(1),
                locationRequestInterval = std::chrono::seconds(10);
 std::string displayName(std::string name) {
@@ -56,7 +58,8 @@ Id launchInvite(const Api& api) {
     return id;
 }
 } // namespace
-Rooms::Rooms(Api ready, OpenTransport open) : api(ready), openTransport(open), bound(true) {
+Rooms::Rooms(Api ready, OpenTransport open, Now now)
+    : api(ready), openTransport(open), clockNow(now), bound(true) {
     listenForInvites();
 }
 void Rooms::listenForInvites() {
@@ -83,14 +86,16 @@ const char* Rooms::name(Op operation) {
         return "join";
     case Op::list:
         return "list";
+    case Op::restoreMembership:
+        return "restore_membership";
     default:
         return "none";
     }
 }
 bool Rooms::available() {
-    if (bound || Clock::now() < retryAt)
+    if (bound || clockNow() < retryAt)
         return bound;
-    retryAt = Clock::now() + std::chrono::seconds(5);
+    retryAt = clockNow() + std::chrono::seconds(5);
     bound = api.bind();
     const std::string_view stage = bound ? "ready" : api.bindStage;
     if (stage != lastBindStage) {
@@ -106,11 +111,11 @@ std::string Rooms::field(Id id, const char* key) const {
     const auto* value = api.get(api.match, id, key);
     return value ? value : "";
 }
-bool Rooms::ours(Id id) const {
-    return id && field(id, marker) == kind;
+bool Rooms::ownsLobby(Id id) const {
+    return bound && id && field(id, marker) == kind;
 }
 bool Rooms::compatible(Id id) const {
-    return ours(id) && field(id, protocolKey) == std::to_string(build.protocol) &&
+    return ownsLobby(id) && field(id, protocolKey) == std::to_string(build.protocol) &&
            field(id, versionKey) == build.version && field(id, buildKey) == build.fingerprint;
 }
 bool Rooms::allowsJoin(Id id, bool invited) const {
@@ -128,7 +133,7 @@ bool Rooms::start(Op type, Call call) {
     }
     op = type;
     pending = call;
-    deadline = Clock::now() + callTimeout;
+    deadline = clockNow() + callTimeout;
     event(std::string("request op=") + name(type));
     return true;
 }
@@ -138,11 +143,13 @@ bool Rooms::create() {
     return start(Op::create, api.create(api.match, privateLobby, maxPlayers));
 }
 bool Rooms::browse() {
+    if (op == Op::list)
+        return true;
     if (!available() || lobby || pending || abandoned.size() >= maxPlayers || !build.valid())
         return false;
-    listings.clear();
-    estimateAt = requestLocationAt = {};
-    api.initRelay(api.networkingUtils);
+    if (nextListAt == Clock::time_point{})
+        api.initRelay(api.networkingUtils);
+    nextListAt = clockNow() + listRefreshInterval;
     api.filter(api.match, marker, kind, equal);
     api.filter(api.match, protocolKey, std::to_string(build.protocol).c_str(), equal);
     api.filter(api.match, versionKey, build.version.c_str(), equal);
@@ -153,7 +160,9 @@ bool Rooms::browse() {
     return start(Op::list, api.list(api.match));
 }
 const std::vector<Listing>& Rooms::rooms() {
-    const auto now = Clock::now();
+    const auto now = clockNow();
+    if (nextListAt != Clock::time_point{} && now >= nextListAt && !pending && !invitation)
+        browse();
     if (listings.empty() || now < estimateAt)
         return listings;
     estimateAt = now + estimateInterval;
@@ -173,13 +182,11 @@ const std::vector<Listing>& Rooms::rooms() {
     return listings;
 }
 bool Rooms::join(Id id) {
-    if (!available() || lobby || pending || !id ||
+    if (!available() || lobby || (pending && op != Op::list) || !id ||
         (id != invitation && std::none_of(listings.begin(), listings.end(),
                                           [id](const auto& room) { return room.id == id; })))
         return false;
-    if (abandoned.size() >= maxPlayers ||
-        std::any_of(abandoned.begin(), abandoned.end(),
-                    [&](const auto& call) { return call.op == Op::join && call.target == id; })) {
+    if (abandoned.size() >= maxPlayers || awaitingEntry(id)) {
         error = "上一次 Steam 请求仍在结束";
         return false;
     }
@@ -194,6 +201,8 @@ bool Rooms::join(Id id) {
                                                                : "房间已关闭或版本不兼容";
         return false;
     }
+    if (op == Op::list)
+        cancelCall();
     target = id;
     targetHost = parseId(field(id, hostKey));
     targetInvited = id == invitation;
@@ -213,7 +222,7 @@ void Rooms::inspect(Id id) {
     if (api.requestData(api.match, id)) {
         inspecting = id;
         inspectAt = {};
-        inviteUntil = Clock::now() + callTimeout;
+        inviteUntil = clockNow() + callTimeout;
         event("invite_lookup");
     } else
         event("invite_lookup_failed");
@@ -244,17 +253,85 @@ void Rooms::disconnectGuest(std::string reason) {
         event("disconnected role=client");
     }
 }
-bool Rooms::checkOwner() {
-    if (api.owner(api.match, lobby) == host)
+bool Rooms::checkOwner(Clock::time_point now) {
+    const Id owner = api.owner(api.match, lobby);
+    if (owner == host) {
+        if (membershipUntil != Clock::time_point{}) {
+            if (op == Op::restoreMembership)
+                return false;
+            if (!compatible(lobby) || parseId(field(lobby, hostKey)) != host ||
+                !allowsJoin(lobby, true)) {
+                dropLobby();
+                event("membership_rejected reason=admission");
+                error = "房间已关闭或版本不兼容";
+                return false;
+            }
+            error.clear();
+            event("membership_restored");
+        }
+        membershipUntil = nextMembershipAt = {};
         return true;
+    }
+    if (!owner && host != api.local) {
+        // Steam returns nil when the local client is no longer a lobby member.
+        if (membershipUntil == Clock::time_point{})
+            membershipUntil = now + recoveryTimeout;
+        if (now < membershipUntil) {
+            if (!pending && now >= nextMembershipAt && !awaitingEntry(lobby)) {
+                nextMembershipAt = now + retryInterval;
+                target = lobby;
+                start(Op::restoreMembership, api.join(api.match, lobby));
+            }
+            return false;
+        }
+        dropLobby();
+        event("membership_timed_out");
+        error = "Steam 房间请求超时";
+        return false;
+    }
     dropLobby();
     event("owner_left");
     error = "Steam 房主已离开";
     return false;
 }
-bool Rooms::rejoin() {
-    if (!canRejoin() || !checkOwner())
+bool Rooms::beginRecovery() {
+    if (!lobby || host == api.local || recovering())
         return false;
+    disconnectGuest();
+    recoveryUntil = clockNow() + recoveryTimeout;
+    nextRouteAt = publishAt = {};
+    event("recovery_started");
+    return true;
+}
+void Rooms::pollRecovery(Clock::time_point now) {
+    if (!recoveryRoute) {
+        if (now < nextRouteAt)
+            return;
+        nextRouteAt = now + retryInterval;
+        recoveryRoute = openTransport(api, host, logger);
+        if (!recoveryRoute)
+            return;
+    }
+    switch (recoveryRoute->state()) {
+    case DatagramRoute::State::connecting:
+        return;
+    case DatagramRoute::State::closed:
+        recoveryRoute.reset();
+        nextRouteAt = now + retryInterval;
+        event("recovery_route_closed");
+        return;
+    case DatagramRoute::State::connected:
+        transport = std::move(recoveryRoute);
+        recoveryUntil = {};
+        error.clear();
+        event("recovery_connected");
+    }
+}
+bool Rooms::rejoin() {
+    if (!canRejoin() || recovering())
+        return false;
+    if (!checkOwner(clockNow()))
+        return lobby && beginRecovery();
     transport = openTransport(api, host, logger);
     if (!transport) {
         error = "当前无法重连游戏";
@@ -331,10 +408,33 @@ void Rooms::reap() {
         return true;
     });
 }
+bool Rooms::awaitingEntry(Id id) const {
+    return std::ranges::any_of(abandoned, [id](const auto& call) {
+        return (call.op == Op::join || call.op == Op::restoreMembership) && call.target == id;
+    });
+}
+void Rooms::finishMembership(Id entered, int response) {
+    if (entered && entered == lobby) {
+        // Wait for GetLobbyOwner to see membership, then revalidate the original seat.
+        publishAt = {};
+        return;
+    }
+    // An IO failure or Steam's generic enter error can outlast the local Wi-Fi outage.
+    constexpr int enterError = 5;
+    if (!entered && (response < 0 || response == enterError))
+        return;
+    if (entered)
+        api.leave(api.match, entered);
+    const Id owner = api.owner(api.match, lobby);
+    const bool migrated = owner && owner != host;
+    dropLobby();
+    event("membership_rejected code=" + std::to_string(response));
+    error = migrated ? "Steam 房主已离开" : "房间已关闭或版本不兼容";
+}
 void Rooms::finishCall() {
     bool failed{};
     if (!api.completed(api.utils, pending, &failed) && !failed) {
-        if (Clock::now() > deadline) {
+        if (clockNow() > deadline) {
             event(std::string("timeout op=") + name(op));
             cancelCall();
             error = "Steam 房间请求超时";
@@ -344,6 +444,7 @@ void Rooms::finishCall() {
     const Call call = std::exchange(pending, 0);
     const auto action = std::exchange(op, Op::none);
     if (action == Op::list) {
+        nextListAt = clockNow() + listRefreshInterval;
         unsigned count{};
         if (failed || !api.result(api.utils, call, &count, sizeof(count), listResult, &failed) ||
             failed) {
@@ -351,6 +452,8 @@ void Rooms::finishCall() {
             error = "无法获取公开房间";
             return;
         }
+        listings.clear();
+        estimateAt = {};
         for (unsigned i = 0; i < std::min<unsigned>(count, maxListings); ++i) {
             auto id = api.byIndex(api.match, i);
             if (compatible(id) && field(id, openKey) == "1") {
@@ -367,6 +470,10 @@ void Rooms::finishCall() {
     }
     int response = -1;
     const Id entered = enteredLobby(action, call, failed, &response);
+    if (action == Op::restoreMembership) {
+        finishMembership(entered, response);
+        return;
+    }
     if (!entered) {
         event(std::string("result_failed op=") + name(action) +
               " code=" + std::to_string(response));
@@ -400,6 +507,7 @@ void Rooms::finishCall() {
     joinOpen = creating || field(lobby, openKey) == "1";
     if (creating)
         publishedAdmission = "1";
+    nextListAt = {};
     listings.clear();
 }
 void Rooms::updatePresence(bool playing) {
@@ -450,18 +558,18 @@ void Rooms::updateAdmission(bool inLobby, std::span<const std::string> seats) {
 }
 void Rooms::poll(const BuildIdentity& identity, bool inLobby, std::span<const std::string> seats,
                  Logger log) {
+    const auto now = clockNow();
     logger = log;
     if (identity.valid() &&
         (identity.version != build.version || identity.fingerprint != build.fingerprint))
         build = identity;
     if (!available())
         return;
-    const auto now = Clock::now();
     if (auto id = requested.exchange(0))
         inspect(id);
     if (inspecting && now >= inspectAt) {
         inspectAt = now + std::chrono::milliseconds(250);
-        if (ours(inspecting)) {
+        if (ownsLobby(inspecting)) {
             invitation = std::exchange(inspecting, 0);
             event("invite_recognized");
         } else if (now >= inviteUntil) {
@@ -480,10 +588,18 @@ void Rooms::poll(const BuildIdentity& identity, bool inLobby, std::span<const st
         joinOpen = inLobby;
         publishAt = {};
     }
+    if (recovering() && now >= recoveryUntil) {
+        recoveryRoute.reset();
+        recoveryUntil = {};
+        error = "当前无法重连游戏";
+        event("recovery_timed_out");
+    }
     if (now >= publishAt) {
         publishAt = now + std::chrono::seconds(1);
-        if (!checkOwner())
+        if (!checkOwner(now))
             return;
+        if (recovering())
+            pollRecovery(now);
         if (hosting()) {
             updateAdmission(inLobby, seats);
             const char* mode = "coop";
@@ -519,6 +635,10 @@ void Rooms::poll(const BuildIdentity& identity, bool inLobby, std::span<const st
     }
 }
 void Rooms::dropLobby() {
+    if (op == Op::restoreMembership)
+        cancelCall();
+    recoveryRoute.reset();
+    membershipUntil = nextMembershipAt = recoveryUntil = nextRouteAt = {};
     updatePresence(false);
     if (lobby) {
         if (invitation == lobby)
@@ -545,6 +665,7 @@ void Rooms::leave() {
         event(hosting() ? "left role=host" : "left role=client");
     cancelCall();
     dropLobby();
+    nextListAt = requestLocationAt = {};
     listings.clear();
     error.clear();
 }
