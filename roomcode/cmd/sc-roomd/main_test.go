@@ -30,11 +30,17 @@ func TestRoomIsolation(t *testing.T) {
 		}
 		return c
 	}
-	host := open(wire.Request{})
-	guest := open(wire.Request{Code: host.Code, Private: true})
-	g2 := open(wire.Request{Code: host.Code})
-	_ = open(wire.Request{Code: host.Code})
-	if st, _ := post("/v1/open", "", wire.Request{Code: host.Code}); st != 409 {
+	if st, _ := post("/v1/open", "", wire.Request{}); st != 409 {
+		t.Fatal("legacy auto relay client admitted")
+	}
+	if st, _ := post("/v1/open", "", wire.Request{Private: true, DirectOnly: true}); st != 409 {
+		t.Fatal("private client would disclose an address")
+	}
+	host := open(wire.Request{DirectOnly: true})
+	guest := open(wire.Request{Code: host.Code, DirectOnly: true})
+	g2 := open(wire.Request{Code: host.Code, DirectOnly: true})
+	_ = open(wire.Request{Code: host.Code, DirectOnly: true})
+	if st, _ := post("/v1/open", "", wire.Request{Code: host.Code, DirectOnly: true}); st != 409 {
 		t.Fatal("fifth member accepted")
 	}
 	if st, _ := post("/v1/peers", "wrong", host); st != 403 {
@@ -57,8 +63,8 @@ func TestRoomIsolation(t *testing.T) {
 	st, body := post("/v1/peers", host.Key, host)
 	var v wire.View
 	json.Unmarshal(body, &v)
-	if st != 200 || len(v.Peers) != 1 || v.Peers[0].Public != "" || v.Peers[0].LAN != "" {
-		t.Fatal("relay-only peer disclosed")
+	if st != 200 || len(v.Peers) != 1 || v.Peers[0].Public != b.String() || v.Peers[0].LAN != "" {
+		t.Fatal("direct endpoint missing")
 	}
 	wrap := func(to byte, seq uint64) []byte {
 		inner := wire.Seal(wire.Cipher(wire.Bytes(v.Peers[0].Key)), wire.Prefix(wire.Data, guest.Slot, to, host.Room, seq), []byte("game"))
@@ -68,8 +74,8 @@ func TestRoomIsolation(t *testing.T) {
 		t.Fatal("guest-to-guest forwarding")
 	}
 	p := wrap(host.Slot, 4)
-	if r, to := s.packet(p, b); to != a || r == nil {
-		t.Fatal("verified host route unavailable")
+	if r, _ := s.packet(p, b); r != nil {
+		t.Fatal("authenticated members must not be able to relay game traffic")
 	}
 	if r, _ := s.packet(p, b); r != nil {
 		t.Fatal("relay replay")

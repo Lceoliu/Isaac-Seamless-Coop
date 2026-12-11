@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestLiveMixed(t *testing.T) {
+func TestLiveDirectOnly(t *testing.T) {
 	if os.Getenv("SC_PUBLIC_SMOKE") != "1" {
 		t.Skip("explicit public endpoint test")
 	}
@@ -40,7 +40,7 @@ func TestLiveMixed(t *testing.T) {
 	_, _, code, _ := host.Status()
 	guests := []*Client{}
 	for i := 0; i < 3; i++ {
-		g := start(code, i == 2)
+		g := start(code, false)
 		guests = append(guests, g)
 		wait(func() bool {
 			s, e, _, _ := g.Status()
@@ -60,7 +60,7 @@ func TestLiveMixed(t *testing.T) {
 	wait(func() bool {
 		traffic()
 		s := host.Stats()
-		return s[2].DirectRX > 0 && s[3].DirectRX > 0 && s[4].RelayRX > 0
+		return s[2].DirectRX > 0 && s[3].DirectRX > 0 && s[4].DirectRX > 0
 	})
 	for i := 0; i < 30; i++ {
 		traffic()
@@ -71,7 +71,19 @@ func TestLiveMixed(t *testing.T) {
 	wait(func() bool {
 		traffic()
 		s := host.Stats()
-		return s[2].Mode == "relay" && s[3].Mode != "relay" && s[4].Mode == "relay" && s[2].RelayRX > 0
+		return s[2].Mode == "probing" && s[3].Mode == "direct-lan" && s[4].Mode == "direct-lan"
 	})
-	fmt.Println("after", host.Stats())
+	before := host.Stats()
+	for i := 0; i < 15; i++ {
+		traffic()
+		time.Sleep(100 * time.Millisecond)
+	}
+	after := host.Stats()
+	if host.Send(2, []byte("must not relay")) || after[2].DirectRX != before[2].DirectRX || after[3].DirectRX <= before[3].DirectRX || after[4].DirectRX <= before[4].DirectRX {
+		t.Fatal("isolated failure", before, after)
+	}
+	fmt.Println("blocked", after)
+	guests[0].Block(1, false)
+	wait(func() bool { traffic(); return host.Stats()[2].DirectRX > after[2].DirectRX })
+	fmt.Println("restored", host.Stats())
 }

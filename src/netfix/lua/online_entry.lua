@@ -481,7 +481,7 @@ local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, t
         local function join()
             if #state.roomCode ~= 13 or not state.roomCode:match("^[A-Z2-7]+$") then
                 state.errorText = tr("请输入 13 位房间码", "Enter the 13-character code")
-            elseif runCommand("room_join", (state.roomPrivate and "1:" or "0:") .. state.roomCode) then
+            elseif runCommand("room_join", "0:" .. state.roomCode) then
                 endText(); state.modal=nil; ui.page="lan"
             end
         end
@@ -861,14 +861,13 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
         centeredText(assets,text,tr("房间码联机","Room Code"),238,56,16,INK,158)
         local rows={
             {label=tr("创建房间码","Create invite code"),action=function()
-                if runCommand("room_create",state.roomPrivate and "private" or "auto") then ui.page="lan" end end},
+                if runCommand("room_create","direct") then ui.page="lan" end end},
             {label=tr("输入房间码","Join by code"),action=function()
                 state.modal="room_code";state.modalSel=1;state.roomCode="";state.errorText="";beginText("room_code","") end},
-            {label=state.roomPrivate and tr("仅中继（隐藏 IP）","Relay only (private)") or tr("自动直连／中继","Automatic route"),
-             action=function() state.roomPrivate=not state.roomPrivate end},
             {label=tr("返回","Back"),action=M.back}}
         renderActionList(rows,91,24,175,163,145,true,assets,origin,text,hit,key,clicked,moved)
-        centeredText(assets,text,state.roomPrivate and tr("不向对端披露 IP","Hide IP from peers") or tr("向受邀玩家共享 IP","Share IP with invited peers"),238,200,10,INK_MUTED,158)
+        centeredText(assets,text,tr("仅直连 · 与受邀玩家共享 IP","Direct only · Shares your IP"),238,178,10,INK_MUTED,158)
+        centeredText(assets,text,tr("连不上？请改用 Steam 好友房","No connection? Use Steam Friends"),238,200,10,INK_MUTED,158)
         return true
     end
     if state.view == "friends" then

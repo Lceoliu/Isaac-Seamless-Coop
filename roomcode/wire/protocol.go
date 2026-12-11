@@ -31,9 +31,10 @@ type Cred struct {
 	Key, Code string
 }
 type Request struct {
-	Code    string
-	Private bool
-	Local   string
+	Code       string
+	DirectOnly bool
+	Private    bool
+	Local      string
 }
 type Peer struct {
 	Slot        byte

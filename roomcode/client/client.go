@@ -38,10 +38,9 @@ type edge struct {
 	rx               wire.Window
 	pub, lan, active netip.AddrPort
 	last             time.Time
-	relay, direct    uint64
-	history          [2][]int64
+	direct           uint64
+	history          []int64
 	blocked          bool
-	standby          time.Time
 	verified         netip.AddrPort
 	checked          time.Time
 	pending          map[uint64]sent
@@ -70,6 +69,9 @@ type Client struct {
 }
 
 func Start(code string, private bool, notify func()) (*Client, error) {
+	if private {
+		return nil, errors.New("private relay unavailable; use a Steam friends room")
+	}
 	u, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
 	if e != nil {
 		return nil, e
@@ -83,7 +85,7 @@ func Start(code string, private bool, notify func()) (*Client, error) {
 	c := &Client{u: u, srv: netip.MustParseAddrPort(Endpoint), http: &http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}}}, ctx: ctx, stop: cancel, peers: map[byte]*edge{}, in: make(chan incoming, 512), notify: notify}
 	c.wg.Add(3)
 	go c.read()
-	go c.control(code, private)
+	go c.control(code)
 	go c.tick()
 	return c, nil
 }
@@ -113,21 +115,18 @@ func (c *Client) post(ctx context.Context, path string, v, out any, k string) er
 	}
 	return nil
 }
-func (c *Client) control(code string, private bool) {
+func (c *Client) control(code string) {
 	defer c.wg.Done()
 	var local string
 	addrs, _ := net.InterfaceAddrs()
 	for _, v := range addrs {
 		if a, _, e := net.ParseCIDR(v.String()); e == nil && a.To4() != nil && a.IsPrivate() {
-			if private {
-				break
-			}
 			local = net.JoinHostPort(a.String(), fmt.Sprint(c.u.LocalAddr().(*net.UDPAddr).Port))
 			break
 		}
 	}
 	var cred wire.Cred
-	if e := c.post(c.ctx, "open", wire.Request{Code: code, Private: private, Local: local}, &cred, ""); e != nil {
+	if e := c.post(c.ctx, "open", wire.Request{Code: code, DirectOnly: true, Local: local}, &cred, ""); e != nil {
 		c.Lock()
 		c.reason = e.Error()
 		c.state = -1
@@ -139,6 +138,7 @@ func (c *Client) control(code string, private bool) {
 	c.auth = wire.Bytes(cred.Key)
 	c.register(make([]byte, 16))
 	c.Unlock()
+	joinDeadline := time.Now().Add(12 * time.Second)
 	for {
 		var v wire.View
 		e := c.post(c.ctx, "peers", credRef(cred), &v, cred.Key)
@@ -160,9 +160,14 @@ func (c *Client) control(code string, private bool) {
 					delete(c.peers, i)
 				}
 			}
-			if cred.Slot == 1 || len(c.peers) > 0 {
+			if cred.Slot == 1 {
 				c.state = 1
 			}
+		}
+		if cred.Slot != 1 && c.state == 0 && time.Now().After(joinDeadline) {
+			c.state, c.reason = -1, "UDP direct connection failed; use a Steam friends room"
+			c.Unlock()
+			return
 		}
 		c.Unlock()
 		select {
@@ -190,14 +195,13 @@ func (c *Client) register(data []byte) {
 	c.write(wire.Sign(c.auth, append(c.header(wire.Register, 0), data...)), c.srv)
 }
 func (c *Client) emit(n *edge, kind, id byte, data []byte, dest netip.AddrPort) bool {
-	inner := wire.Seal(n.c, c.header(kind, id), data)
-	if dest.IsValid() {
-		if n.blocked {
-			return true
-		}
-		return c.write(inner, dest)
+	if !dest.IsValid() || dest == c.srv {
+		return false
 	}
-	return c.write(wire.Sign(c.auth, append(c.header(wire.Relay, id), inner...)), c.srv)
+	if n.blocked {
+		return true
+	} // controlled direct-path loss
+	return c.write(wire.Seal(n.c, c.header(kind, id), data), dest)
 }
 func (c *Client) tick() {
 	defer c.wg.Done()
@@ -225,10 +229,6 @@ func (c *Client) tick() {
 						}
 					}
 					targets := []netip.AddrPort{}
-					if !n.active.IsValid() || now.Sub(n.standby) > 2*time.Second {
-						targets = append(targets, netip.AddrPort{})
-						n.standby = now
-					}
 					if !n.blocked {
 						if n.active.IsValid() {
 							targets = append(targets, n.active)
@@ -284,7 +284,7 @@ func (c *Client) onPacket(b []byte, a netip.AddrPort) {
 	}
 	src := b[5]
 	n := c.peers[src]
-	if n == nil || (!via && (n.blocked || !n.pub.IsValid())) {
+	if via || n == nil || n.blocked || !n.pub.IsValid() {
 		return
 	}
 	data, e := wire.Open(n.c, b)
@@ -294,13 +294,9 @@ func (c *Client) onPacket(b []byte, a netip.AddrPort) {
 	switch b[4] {
 	case wire.Probe:
 		if len(data) == 8 {
-			target := a
-			if via {
-				target = netip.AddrPort{}
-			}
-			c.emit(n, wire.Pong, src, data, target)
+			c.emit(n, wire.Pong, src, data, a)
 			// A verified check can reveal the peer-reflexive address. Verify the return path before using it.
-			if !via && a != n.pub && a != n.lan && !n.active.IsValid() {
+			if a != n.pub && a != n.lan && !n.active.IsValid() {
 				n.pub = a
 			}
 		}
@@ -310,36 +306,35 @@ func (c *Client) onPacket(b []byte, a netip.AddrPort) {
 		}
 		k := wire.Number(data)
 		p, ok := n.pending[k]
-		if !ok || via == p.addr.IsValid() || (!via && a != p.addr) {
+		if !ok || a != p.addr {
 			return
 		}
 		delete(n.pending, k)
-		i := 0
-		if !via {
-			i = 1
-			if n.active == a {
-				n.last = time.Now()
-			} else if !n.active.IsValid() {
-				n.verified = a
-				n.checked = time.Now()
-				if c.cred.Slot == 1 {
-					c.emit(n, wire.Nominate, src, nil, a)
-				}
+		if n.active == a {
+			n.last = time.Now()
+		} else if !n.active.IsValid() {
+			n.verified = a
+			n.checked = time.Now()
+			if c.cred.Slot == 1 {
+				c.emit(n, wire.Nominate, src, nil, a)
 			}
 		}
-		h := append(n.history[i], time.Since(p.at).Microseconds())
+		h := append(n.history, time.Since(p.at).Microseconds())
 		if len(h) > 120 {
 			h = h[1:]
 		}
-		n.history[i] = h
+		n.history = h
 	case wire.Nominate:
-		if !via && src == 1 && (n.active == a || (n.verified == a && time.Since(n.checked) < time.Second)) {
+		if src == 1 && (n.active == a || (n.verified == a && time.Since(n.checked) < time.Second)) {
 			n.active = a
 			n.last = time.Now()
+			if c.state == 0 {
+				c.state = 1
+			}
 			c.emit(n, wire.Confirm, src, nil, a)
 		}
 	case wire.Confirm:
-		if !via && c.cred.Slot == 1 && n.verified == a && time.Since(n.checked) < time.Second {
+		if c.cred.Slot == 1 && n.verified == a && time.Since(n.checked) < time.Second {
 			n.active = a
 			n.last = time.Now()
 		}
@@ -347,11 +342,7 @@ func (c *Client) onPacket(b []byte, a netip.AddrPort) {
 		if len(data) == 0 || len(data) > 1200 {
 			return
 		}
-		if via {
-			n.relay++
-		} else {
-			n.direct++
-		}
+		n.direct++
 		select {
 		case c.in <- incoming{src, data}:
 			c.received++
@@ -394,10 +385,10 @@ func (c *Client) Block(id byte, block bool) {
 }
 
 type Measure struct {
-	Mode                                             string
-	DirectRX, RelayRX                                uint64
-	DirectP50us, DirectP95us, RelayP50us, RelayP95us int64
-	DirectN, RelayN                                  int
+	Mode                     string
+	DirectRX                 uint64
+	DirectP50us, DirectP95us int64
+	DirectN                  int
 }
 
 func pct(v []int64, p int) int64 {
@@ -413,14 +404,14 @@ func (c *Client) Stats() map[byte]Measure {
 	defer c.Unlock()
 	m := map[byte]Measure{}
 	for i, n := range c.peers {
-		mode := "relay"
+		mode := "probing"
 		if n.active.IsValid() {
 			mode = "direct-public"
 			if n.active == n.lan {
 				mode = "direct-lan"
 			}
 		}
-		m[i] = Measure{mode, n.direct, n.relay, pct(n.history[1], 50), pct(n.history[1], 95), pct(n.history[0], 50), pct(n.history[0], 95), len(n.history[1]), len(n.history[0])}
+		m[i] = Measure{mode, n.direct, pct(n.history, 50), pct(n.history, 95), len(n.history)}
 	}
 	return m
 }

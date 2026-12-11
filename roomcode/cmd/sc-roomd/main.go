@@ -23,11 +23,8 @@ type member struct {
 	key          []byte
 	secret, edge string
 	local, addr  netip.AddrPort
-	private      bool
 	last         time.Time
 	rx           wire.Window
-	budget       int
-	second       int64
 }
 type room struct {
 	id   uint64
@@ -90,6 +87,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 			http.Error(w, "bad request", 400)
 			return
 		}
+		if !req.DirectOnly || req.Private {
+			http.Error(w, "Direct-only service. Update Seamless Coop or use a Steam friends room.", http.StatusConflict)
+			return
+		}
 		var r *room
 		slot := 1
 		if req.Code == "" {
@@ -113,7 +114,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 				return
 			}
 		}
-		m := &member{secret: wire.Key(), edge: wire.Key(), local: wire.PrivateCandidate(req.Local), private: req.Private, last: now}
+		m := &member{secret: wire.Key(), edge: wire.Key(), local: wire.PrivateCandidate(req.Local), last: now}
 		m.key = wire.Bytes(m.secret)
 		r.m[slot] = m
 		w.Header().Set("Content-Type", "application/json")
@@ -155,11 +156,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 				k = m.edge
 			}
 			p := wire.Peer{Slot: byte(i), Key: k}
-			if !m.private && !n.private {
-				p.Public = n.addr.String()
-				if m.addr.Addr() == n.addr.Addr() && m.local.IsValid() && n.local.IsValid() && netip.PrefixFrom(m.local.Addr(), 24).Contains(n.local.Addr()) {
-					p.LAN = n.local.String()
-				}
+			p.Public = n.addr.String()
+			if m.addr.Addr() == n.addr.Addr() && m.local.IsValid() && n.local.IsValid() && netip.PrefixFrom(m.local.Addr(), 24).Contains(n.local.Addr()) {
+				p.LAN = n.local.String()
 			}
 			v.Peers = append(v.Peers, p)
 		}
@@ -172,11 +171,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 func (s *server) packet(b []byte, addr netip.AddrPort) ([]byte, netip.AddrPort) {
 	s.Lock()
 	defer s.Unlock()
-	if !wire.Valid(b) {
+	if !wire.Valid(b) || b[4] != wire.Register {
 		return nil, addr
 	}
 	r := s.rooms[wire.Number(b[8:])]
-	src, dst := b[5], b[6]
+	src := b[5]
 	if r == nil || src == 0 || src > 4 {
 		return nil, addr
 	}
@@ -186,35 +185,18 @@ func (s *server) packet(b []byte, addr netip.AddrPort) ([]byte, netip.AddrPort) 
 	}
 	payload := b[wire.Header : len(b)-16]
 	now := time.Now()
-	switch b[4] {
-	case wire.Register:
-		if len(payload) != 16 {
-			return nil, addr
-		}
-		cookie := wire.Tag(s.secret, append(append([]byte(addr.String()), m.key...), byte(now.Unix()/15)))
-		prev := wire.Tag(s.secret, append(append([]byte(addr.String()), m.key...), byte(now.Unix()/15-1)))
-		if hmac.Equal(payload, cookie) || hmac.Equal(payload, prev) {
-			m.addr = addr
-			m.last = now
-			return nil, addr
-		}
-		h := wire.Prefix(wire.Challenge, 0, src, r.id, wire.Number(b[16:]))
-		return wire.Sign(m.key, append(h, cookie...)), addr
-	case wire.Relay:
-		if m.addr != addr || dst == 0 || dst > 4 || dst == src || (src != 1 && dst != 1) || r.m[dst] == nil || !r.m[dst].addr.IsValid() || !wire.Valid(payload) || payload[5] != src || payload[6] != dst || wire.Number(payload[8:]) != r.id {
-			return nil, addr
-		}
-		if now.Unix() != m.second {
-			m.second = now.Unix()
-			m.budget = 2 << 20
-		}
-		if len(b) > m.budget {
-			return nil, addr
-		}
-		m.budget -= len(b)
-		return payload, r.m[dst].addr
+	if len(payload) != 16 {
+		return nil, addr
 	}
-	return nil, addr
+	cookie := wire.Tag(s.secret, append(append([]byte(addr.String()), m.key...), byte(now.Unix()/15)))
+	prev := wire.Tag(s.secret, append(append([]byte(addr.String()), m.key...), byte(now.Unix()/15-1)))
+	if hmac.Equal(payload, cookie) || hmac.Equal(payload, prev) {
+		m.addr = addr
+		m.last = now
+		return nil, addr
+	}
+	h := wire.Prefix(wire.Challenge, 0, src, r.id, wire.Number(b[16:]))
+	return wire.Sign(m.key, append(h, cookie...)), addr
 }
 func main() {
 	addr := flag.String("listen", ":3479", "TCP TLS and UDP")

@@ -16,8 +16,8 @@ function _IsaacLanFrame(...)
   if frames%15~=0 then return st end
   local function step()
     if main and not opened and read("enable-"..role) then
-      if role==1 then _IsaacLanCommand("room_create","auto");opened=true
-      else local code=read("invite.local");if code then _IsaacLanCommand("room_join",(role==4 and "1:" or "0:")..code);opened=true end end
+      if role==1 then _IsaacLanCommand("room_create","direct");opened=true
+      else local code=read("invite.local");if code then _IsaacLanCommand("room_join","0:"..code);opened=true end end
     end
     local code,stats,count,p50,p95=n.net_roomcode_info()
     if role==1 and #code==13 and not read("invite.local") then write("invite.local",code) end

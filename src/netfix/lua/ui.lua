@@ -1430,7 +1430,7 @@ function M.draw(text, message, ui, rows, assets, origin, centered, addresses, ch
             ui.roomCodeFooter = (lang=="en" and "Room code: " or "房间码：") .. (code~="" and code or "…")
             local paths={}
             for id,mode in stats:gmatch('"([1-4])":%s*{%s*"Mode":"([^"]+)"') do
-                paths[#paths+1]="P"..id.." "..(mode=="relay" and (lang=="en" and "relay" or "中继") or (lang=="en" and "direct" or "直连"))
+                paths[#paths+1]="P"..id.." "..(mode=="probing" and (lang=="en" and "probing" or "探测中") or (lang=="en" and "direct" or "直连"))
             end
             ui.codePaths=table.concat(paths,"  ")
         end
