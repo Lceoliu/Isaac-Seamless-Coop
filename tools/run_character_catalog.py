@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Validate native Mod character selection in four idle owned labs.
+
+The three sessions share one group of processes. This runner refuses the user's
+host-001/client-001 labs and preserves each selected lab's profile and saves.
+"""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+
+from progress_fixture import progress_layout
+from testing.results import finish_run
+from testing.engine import configure_interrupts, engine_command, run_engine
+from lab_profile import validate_labs as validate_owned_labs
+from lab_profile import ProtectedLabs, idle
+from game_logs import log_path
+from lab_profile import windows
+
+ROOT = Path(__file__).resolve().parents[1]
+ROLES = ("host", "client", "client2", "client3")
+COMPLETION = "LAN_NETWORK PASS native character catalog"
+
+
+def validate_labs(labs):
+    resolved = validate_owned_labs(labs, count=4)
+    return resolved
+
+
+def progress_evidence(source):
+    layout = progress_layout(source)
+    flags = source[32 : 32 + layout.achievements]
+    if flags[475]:
+        raise ValueError("This fixture requires achievement 475 locked before startup")
+    if flags[477]:
+        raise ValueError("This fixture requires Tainted Magdalene (477) locked before startup")
+    return {
+        "achievement_475": False,
+        "tainted_magdalene_477": False,
+        "unlocked_achievements": sum(flags),
+    }
+
+
+def peer_evidence(text, ordinal):
+    cases = ("two-normal", "three-mixed", "four-tainted")
+    participated = [case for players, case in zip((2, 3, 4), cases) if ordinal < players]
+    required = [COMPLETION, "REGISTERED ids="]
+    for case in participated:
+        prefix = "CHARACTER_CATALOG case=" + case + " "
+        required += [prefix + "MENU_SELECTED ", prefix + "PASS menu_cleanup=true"]
+        required += [prefix + ("FINAL_TYPES " if ordinal == 0 else "REPLICA_TYPES_VERIFIED ")]
+    return {
+        "passed": all(marker in text for marker in required) and "LAN_NETWORK FAILED" not in text,
+        "cases": participated,
+        "missing": [marker for marker in required if marker not in text],
+        "evidence": [line for line in text.splitlines() if "CHARACTER_CATALOG " in line],
+    }
+
+
+def main():
+    configure_interrupts()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", type=Path, required=True)
+    parser.add_argument("--client", type=Path, required=True)
+    parser.add_argument("--extra-client", type=Path, action="append", default=[])
+    parser.add_argument("--build", type=Path, default=ROOT / "build-win32")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--port", type=int, default=30420)
+    parser.add_argument("--record", action="store_true")
+    parser.add_argument("--frame-ms", type=int, default=500)
+    parser.add_argument("--heap-check", action="store_true")
+    args = parser.parse_args()
+    try:
+        labs = validate_labs([args.host, args.client, *args.extra_client])
+    except ValueError as error:
+        parser.error(str(error))
+    if not 1 <= args.port < 65535 or not 16 <= args.frame_ms <= 1000:
+        parser.error("Invalid port or frame interval")
+    output = args.output.resolve()
+    if any(output.is_relative_to(lab) or lab.is_relative_to(output) for lab in labs):
+        parser.error("The evidence directory must be separate from all selected labs")
+    initial = {
+        role: progress_evidence((log_path(lab).parent / "persistentgamedata1.dat").read_bytes())
+        for role, lab in zip(ROLES, labs)
+    }
+    # Read-only process check; never stop or replace an existing game.
+    idle(labs)
+    output.mkdir(parents=True, exist_ok=False)
+    coordination = output / "coordination"
+    coordination.mkdir()
+    (coordination / "case.txt").write_text("1")
+    script = output / "suite.lua"
+    script.write_text(
+        "local characterCoordination = "
+        + json.dumps(windows(coordination).replace("\\", "/"))
+        + "\n"
+        + (ROOT / "tests/state_character_catalog.lua").read_text()
+    )
+    protected = ProtectedLabs(labs, output, roles=ROLES)
+    command = engine_command(
+        labs,
+        args.build,
+        output / "engine",
+        script,
+        COMPLETION,
+        "--extra-client",
+        str(labs[2]),
+        "--extra-client",
+        str(labs[3]),
+        "--frontend",
+        "--menu-start",
+        "--virtual-input",
+        "--automatic",
+        "--menu-port",
+        str(args.port),
+        "--scenario-timeout",
+        "600",
+        "--mod",
+        str(ROOT / "tests/fixtures/registered_characters"),
+    )
+    if args.record:
+        command += ["--native-record-both", "--frame-ms", str(args.frame_ms)]
+    if args.heap_check:
+        command.append("--heap-check")
+    report = {
+        "passed": False,
+        "restored": False,
+        "command": command,
+        "initial_progress": initial,
+        "progress_mutation": False,
+        "peers": {},
+        "visual_review_required": args.record,
+    }
+    try:
+        for lab in labs:
+            options = log_path(lab).parent / "options.ini"
+            options.write_text(re.sub(r"(?m)^PopUps=.*$", "PopUps=0", options.read_text()))
+        with (output / "engine.log").open("w") as log:
+            result = run_engine(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+        for ordinal, role in enumerate(ROLES):
+            log = output / "engine" / role / "log.txt"
+            text = log.read_text(errors="replace") if log.exists() else ""
+            report["peers"][role] = peer_evidence(text, ordinal)
+        report["passed"] = result.returncode == 0 and all(
+            peer["passed"] for peer in report["peers"].values()
+        )
+    finally:
+        finish_run(protected, report, output)
+    print(json.dumps({key: report[key] for key in ("passed", "restored")}, indent=2))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

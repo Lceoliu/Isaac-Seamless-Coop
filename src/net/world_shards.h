@@ -1,0 +1,232 @@
+#pragma once
+#include "net/protocol.h"
+// netfix-seam:begin S187 wan_transport feature helper for adaptive parity=0
+#include "core/netfix/wan_transport.h"
+// netfix-seam:end S187
+#include <map>
+
+namespace isaac::lan {
+// Independent MTU-sized shards. Small views use one parity shard; larger views
+// recover two erasures per eight-data group without retransmitting old state.
+class WorldShards {
+  public:
+    static constexpr std::size_t shardSize = 1024, dataShards = 8, parityShards = 2;
+    static constexpr std::size_t maxSize = maxWorldSize + 128;
+    static constexpr std::size_t maxBuffered = 4 * maxWorldSize, maxViews = 8;
+    static constexpr std::size_t headerSize = 11, smallViewShards = 3;
+    struct Quality {
+        std::uint32_t completed = 0, repaired = 0, discarded = 0;
+    } quality;
+
+  private:
+    // A partial group balances its data across the same number of packets.
+    // Its parity only needs the longest data shard in this group.
+    static std::size_t groupWidth(std::size_t size, std::size_t first, std::size_t count) {
+        return std::min(shardSize, (size - first * shardSize + count - 1) / count);
+    }
+    struct Field {
+        std::array<std::uint8_t, 512> exp{};
+        std::array<unsigned, 256> log{};
+        Field() {
+            unsigned value = 1;
+            for (unsigned i = 0; i < 255; ++i) {
+                exp[i] = value;
+                log[value] = i;
+                value <<= 1;
+                if (value & 256)
+                    value ^= 0x11d;
+            }
+            for (unsigned i = 255; i < exp.size(); ++i)
+                exp[i] = exp[i - 255];
+        }
+        std::uint8_t multiply(std::uint8_t a, std::uint8_t b) const {
+            return a && b ? exp[log[a] + log[b]] : 0;
+        }
+        std::uint8_t divide(std::uint8_t a, std::uint8_t b) const {
+            return a ? exp[log[a] + 255 - log[b]] : 0;
+        }
+    };
+    static const Field& field() {
+        static const Field result;
+        return result;
+    }
+    struct Group {
+        std::uint16_t present = 0;
+        unsigned count = 0;
+        bool complete = false;
+        std::array<std::array<std::uint8_t, shardSize>, parityShards> parity{};
+    };
+    struct View {
+        std::size_t size = 0, remaining = 0;
+        std::vector<std::uint8_t> bytes;
+        std::vector<Group> groups;
+        bool repaired = false;
+        std::size_t memory() const {
+            return bytes.capacity() + groups.capacity() * sizeof(Group);
+        }
+    };
+    std::map<std::uint32_t, View> pending;
+    std::optional<std::uint32_t> completed;
+
+  public:
+    // netfix-seam:begin S188 wan_transport: support parity=0 in redundancy and send
+    static std::size_t redundancy(std::size_t bytes, std::size_t limit = parityShards) {
+        if (limit == 0 && netfix::wan::wireEnabled())
+            return 0;
+        return bytes <= smallViewShards * shardSize
+                   ? 1
+                   : std::clamp(limit, std::size_t(1), parityShards);
+    }
+    static std::size_t packetCount(std::size_t bytes, std::size_t limit = parityShards) {
+        const auto shards = (bytes + shardSize - 1) / shardSize;
+        const auto groups = (shards + dataShards - 1) / dataShards;
+        const auto parity = redundancy(bytes, limit);
+        return shards + groups * parity - (parity > 1 && shards % dataShards == 1 ? 1 : 0);
+    }
+    std::size_t buffered() const {
+        std::size_t result = 0;
+        for (const auto& [id, view] : pending)
+            result += view.memory();
+        return result;
+    }
+    void reset() {
+        pending.clear();
+        completed.reset();
+        quality = {};
+    }
+    template <class Send>
+    static void send(std::uint32_t id, std::span<const std::uint8_t> bytes, Send emit,
+                     std::size_t limit = parityShards) {
+        if (bytes.empty() || bytes.size() > maxSize)
+            throw std::runtime_error("Invalid sharded world size");
+        const auto shards = (bytes.size() + shardSize - 1) / shardSize;
+        const auto parityCount = redundancy(bytes.size(), limit);
+        for (std::size_t first = 0; first < shards; first += dataShards) {
+            const auto count = std::min(dataShards, shards - first);
+            const auto width = groupWidth(bytes.size(), first, count);
+            const bool firstParity = parityCount >= 1;
+            const bool secondParity = count > 1 && parityCount > 1;
+            std::array<std::array<std::uint8_t, shardSize>, parityShards> parity{};
+            const auto output = [&](unsigned index, std::span<const std::uint8_t> payload) {
+                Writer packet(Message::world, 1 + headerSize + payload.size());
+                packet.u32(id);
+                packet.u32(bytes.size());
+                packet.u16(first / dataShards);
+                packet.u8(index);
+                packet.bytes.insert(packet.bytes.end(), payload.begin(), payload.end());
+                emit(std::span(packet.bytes).subspan(1));
+            };
+            for (unsigned i = 0; i < count; ++i) {
+                const auto offset = first * shardSize + i * width;
+                const auto data = bytes.subspan(offset, std::min(width, bytes.size() - offset));
+                if (firstParity) {
+                    for (std::size_t byte = 0; byte < data.size(); ++byte) {
+                        parity[0][byte] ^= data[byte];
+                        if (secondParity)
+                            parity[1][byte] ^= field().multiply(data[byte], 1u << i);
+                    }
+                }
+                output(i, data);
+            }
+            if (firstParity)
+                output(dataShards, std::span(parity[0]).first(width));
+            if (secondParity)
+                output(dataShards + 1, std::span(parity[1]).first(width));
+        }
+    }
+    // netfix-seam:end S188
+    std::optional<std::vector<std::uint8_t>> receive(std::span<const std::uint8_t> packet) {
+        Reader reader(packet);
+        const auto id = reader.u32(), size = reader.u32();
+        const auto groupIndex = reader.u16();
+        const auto index = reader.u8();
+        if (!size || size > maxSize)
+            throw std::runtime_error("Invalid sharded world length");
+        const auto shards = (size + shardSize - 1) / shardSize;
+        const auto first = groupIndex * dataShards;
+        if (first >= shards)
+            throw std::runtime_error("Invalid world shard group");
+        const auto count = std::min(dataShards, shards - first);
+        if (index >= dataShards + parityShards || (index >= count && index < dataShards) ||
+            (count == 1 && index == dataShards + 1))
+            throw std::runtime_error("Invalid world shard index");
+        const auto width = groupWidth(size, first, count);
+        const auto offset = first * shardSize + index * width;
+        const auto expected = index < count ? std::min(width, size - offset) : width;
+        if (packet.size() != headerSize + expected)
+            throw std::runtime_error("Invalid world shard payload");
+        if (completed && id <= *completed)
+            return {};
+        auto found = pending.find(id);
+        if (found == pending.end()) {
+            View view;
+            view.size = size;
+            view.remaining = (shards + dataShards - 1) / dataShards;
+            view.groups.resize(view.remaining);
+            view.bytes.resize(shards * shardSize);
+            while (!pending.empty() &&
+                   (pending.size() >= maxViews || buffered() + view.memory() > maxBuffered)) {
+                if (id < pending.begin()->first)
+                    return {};
+                pending.erase(pending.begin());
+                ++quality.discarded;
+            }
+            found = pending.emplace(id, std::move(view)).first;
+        }
+        auto& view = found->second;
+        if (view.size != size)
+            throw std::runtime_error("Conflicting world shard length");
+        auto& group = view.groups[groupIndex];
+        if (group.complete || (group.present & (1u << index)))
+            return {};
+        const auto payload = packet.subspan(headerSize);
+        if (index < count)
+            std::copy(payload.begin(), payload.end(), view.bytes.begin() + offset);
+        else
+            std::copy(payload.begin(), payload.end(), group.parity[index - dataShards].begin());
+        group.present |= 1u << index;
+        if (++group.count < count)
+            return {};
+        std::array<unsigned, parityShards> missing{};
+        unsigned lost = 0;
+        for (unsigned i = 0; i < count; ++i)
+            if (!(group.present & (1u << i)))
+                missing[lost++] = i;
+        if (lost) {
+            view.repaired = true;
+            const bool haveXor = group.present & (1u << dataShards);
+            for (std::size_t byte = 0; byte < width; ++byte) {
+                auto p = group.parity[0][byte], q = group.parity[1][byte];
+                for (unsigned i = 0; i < count; ++i)
+                    if (group.present & (1u << i)) {
+                        const auto data = view.bytes[first * shardSize + i * width + byte];
+                        p ^= data;
+                        q ^= field().multiply(data, 1u << i);
+                    }
+                const auto a = missing[0];
+                if (lost == 1)
+                    view.bytes[first * shardSize + a * width + byte] =
+                        haveXor ? p : field().divide(q, 1u << a);
+                else {
+                    const auto b = missing[1];
+                    const auto value =
+                        field().divide(q ^ field().multiply(p, 1u << b), (1u << a) ^ (1u << b));
+                    view.bytes[first * shardSize + a * width + byte] = value;
+                    view.bytes[first * shardSize + b * width + byte] = p ^ value;
+                }
+            }
+        }
+        group.complete = true;
+        if (--view.remaining)
+            return {};
+        view.bytes.resize(size);
+        auto result = std::move(view.bytes);
+        completed = id;
+        ++quality.completed;
+        quality.repaired += view.repaired;
+        quality.discarded += std::distance(pending.begin(), found);
+        pending.erase(pending.begin(), std::next(found));
+        return result;
+    }
+};
+} // namespace isaac::lan

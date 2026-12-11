@@ -1,0 +1,457 @@
+#pragma once
+#include "net/bulk_transfer.h"
+#include "net/compression.h"
+#include "net/world_pacing.h"
+#include <chrono>
+#include <deque>
+#include <optional>
+
+namespace isaac::lan {
+// Entirely network-thread owned. A completed decode is published as a value;
+// application acknowledgements still originate from the game thread.
+class WorldTransfer {
+  public:
+    using Clock = std::chrono::steady_clock;
+    static constexpr std::size_t maxCachedBytes = 8 * maxWorldSize;
+    static constexpr std::size_t maxInFlightBytes = 65536;
+    static constexpr std::size_t maxInFlightStates = 16;
+    static constexpr auto lostStateAge = std::chrono::milliseconds(500);
+    struct Cached {
+        std::uint32_t tick;
+        std::shared_ptr<const std::vector<std::uint8_t>> bytes;
+        std::size_t wireBytes = 0;
+        bool complete = false;
+        Clock::time_point started = Clock::now();
+        std::uint32_t revision = 0;
+        Clock::time_point transmitted = started;
+    };
+    struct Totals {
+        std::uint64_t snapshots = 0, deltas = 0, raw = 0, wire = 0, full = 0, compared = 0;
+    } totals;
+    double compressMs = 0, prefixMs = 0, expandMs = 0;
+    struct Trace {
+        std::uint32_t tick = 0, base = 0;
+        std::size_t raw = 0, wire = 0, full = 0;
+        bool delta = false;
+    } trace;
+
+  private:
+    std::optional<Cached> baseline, recovery;
+    std::deque<Cached> flight, decoded;
+    struct Receipt {
+        std::uint32_t epoch, tick;
+    };
+    std::deque<Receipt> retired;
+    std::optional<WorldState> pending, sending, assembling;
+    std::size_t sent = 0, total = 0;
+    std::uint32_t sendingBase = 0, receivingBase = 0, sendEpoch = 0;
+    std::optional<std::uint32_t> lastDecoded;
+    bool sendingDelta = false, receivingDelta = false, sendingStable = false,
+         receivingStable = false;
+    Clock::time_point fullAt{}, baselineAt{}, sentAt{};
+    WorldPacing pacing;
+    int minimumLatency = 0;
+    int networkLatency = -1;
+    unsigned sinceComparison = 0;
+    std::optional<std::uint32_t> transportReceipt;
+
+  public:
+    void resetSender() {
+        for (const auto& value : flight)
+            if (value.complete)
+                retired.push_back({sendEpoch, value.tick});
+        while (retired.size() > 2 * maxInFlightStates)
+            retired.pop_front();
+        baseline.reset();
+        recovery.reset();
+        flight.clear();
+        pending.reset();
+        sending.reset();
+        sentAt = {};
+        pacing = {};
+        sinceComparison = 0;
+        transportReceipt.reset();
+    }
+    void resetReceiver() {
+        decoded.clear();
+        assembling.reset();
+        lastDecoded.reset();
+    }
+    void publish(WorldState value) {
+        pending = std::move(value);
+    }
+    bool newerThan(std::uint32_t tick) const {
+        return pending && pending->tick > tick;
+    }
+    double bytesPerSecond() const {
+        return pacing.bytesPerSecond();
+    }
+    void abandon(std::uint32_t tick) {
+        std::erase_if(flight, [tick](const auto& value) { return value.tick == tick; });
+    }
+    bool hasBaseline() const {
+        return baseline.has_value();
+    }
+    std::uint32_t acknowledgedRevision() const {
+        return baseline ? baseline->revision : 0;
+    }
+    std::size_t cachedBytes() const {
+        std::size_t size = baseline ? baseline->bytes->capacity() : 0;
+        if (recovery)
+            size += recovery->bytes->capacity();
+        for (const auto* values : {&flight, &decoded})
+            for (const auto& value : *values)
+                size += value.bytes->capacity();
+        return size;
+    }
+    std::size_t inFlightBytes() const {
+        std::size_t size = 0;
+        for (const auto& value : flight)
+            size += value.wireBytes;
+        return size;
+    }
+    std::size_t inFlightStates() const {
+        return flight.size();
+    }
+    std::size_t optionalBudget() const {
+        // Reserve a full cadence of core views before spending spare capacity.
+        // A quiet window between two large emissions is not spare bandwidth.
+        constexpr double publicationsPerSecond = 30;
+        const auto* latest = !flight.empty() ? &flight.back() : (baseline ? &*baseline : nullptr);
+        if (latest && latest->wireBytes * publicationsPerSecond >= pacing.bytesPerSecond())
+            return 0;
+        return pacing.optionalBudget();
+    }
+    bool roomForWorldBytes() const {
+        std::size_t total = 0, onPath = 0;
+        for (const auto& view : flight) {
+            total += view.wireBytes;
+            if (!transportReceipt || view.tick > *transportReceipt)
+                onPath += view.wireBytes;
+        }
+        // Game-thread ACKs own the compression cache. Network receipts free only
+        // the link budget, even when rendering delays the application receipt.
+        return total < maxInFlightBytes &&
+               (!transportReceipt || onPath < pacing.flightBudget(minimumLatency));
+    }
+    bool permitDatagram(std::size_t bytes) {
+        return pacing.consume(bytes, Clock::now());
+    }
+    void observeLatency(int milliseconds) {
+        networkLatency = milliseconds;
+    }
+    void accountDetail(std::size_t bytes) {
+        pacing.reserve(bytes, Clock::now());
+        totals.wire += bytes;
+    }
+    void accountWire(std::uint32_t tick, std::size_t bytes, bool reliable = false) {
+        for (auto& value : flight)
+            if (value.tick == tick)
+                value.wireBytes = bytes;
+        if (recovery && recovery->tick == tick)
+            recovery->wireBytes = bytes;
+        if (reliable)
+            pacing.reserve(bytes, Clock::now());
+    }
+    void transmitted(std::uint32_t tick) {
+        const auto now = Clock::now();
+        for (auto& value : flight)
+            if (value.tick == tick)
+                value.transmitted = now;
+        if (recovery && recovery->tick == tick)
+            recovery->transmitted = now;
+    }
+    std::size_t worldBytes() const {
+        std::size_t size = 0;
+        for (const auto* value : {&pending, &sending, &assembling})
+            if (*value)
+                size += (*value)->bytes.capacity();
+        return size;
+    }
+    std::uint64_t oldestMs() const {
+        return flight.empty() ? 0
+                              : std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    Clock::now() - flight.front().started)
+                                    .count();
+    }
+    static std::size_t window(int minimumLatency) {
+        const auto pipeline = std::clamp<std::size_t>((std::max(0, minimumLatency) + 32) / 33 + 2,
+                                                      4, maxInFlightStates);
+        // Missing unreliable views consume no receiver receipt. Reserve room
+        // for replacements without making the outstanding byte budget larger.
+        return std::min(maxInFlightStates, 2 * pipeline);
+    }
+    bool canCapture(int latency, bool replacing = false) const {
+        if (pending || sending)
+            return false;
+        // A replacement retires the unfinished view before sending. Its byte
+        // budget must not prevent the producer from supplying that replacement.
+        if (replacing)
+            return true;
+        if (!flight.empty() && Clock::now() - flight.front().started >= lostStateAge)
+            return true;
+        return flight.size() < window(latency) && roomForWorldBytes() &&
+               cachedBytes() < maxCachedBytes;
+    }
+    void delivered(std::uint32_t tick, std::uint64_t bytes, std::uint64_t milliseconds) {
+        if (transportReceipt && tick <= *transportReceipt)
+            return;
+        const auto found = std::find_if(flight.begin(), flight.end(), [&](const Cached& item) {
+            return item.tick == tick && item.complete;
+        });
+        // An application receipt on the other channel may already have retired this entry.
+        const Cached* view = found != flight.end() ? &*found : nullptr;
+        if (!view && baseline && baseline->tick == tick)
+            view = &*baseline;
+        if (!view)
+            return;
+        const auto now = Clock::now();
+        const auto ms = std::chrono::duration<double, std::milli>(now - view->transmitted).count();
+        // Receipt is generated on the network thread before Lua applies the world.
+        // A queued relay can delay these probes without changing ENet's smoothed RTT.
+        if (!transportReceipt)
+            pacing.acknowledge(view->wireBytes, ms, networkLatency, now);
+        pacing.delivery(bytes, milliseconds, static_cast<int>(ms), now);
+        transportReceipt = tick;
+    }
+    bool acknowledge(std::uint32_t epoch, std::uint32_t tick) {
+        if (epoch < sendEpoch)
+            return false;
+        const auto found = std::find_if(flight.begin(), flight.end(), [tick](const auto& value) {
+            return value.tick == tick && value.complete;
+        });
+        if (epoch == sendEpoch && recovery && recovery->tick == tick &&
+            (!baseline || tick > baseline->tick)) {
+            baseline = std::move(recovery);
+            recovery.reset();
+            baselineAt = Clock::now();
+            if (!transportReceipt)
+                pacing.acknowledge(
+                    baseline->wireBytes,
+                    std::chrono::duration<double, std::milli>(baselineAt - baseline->transmitted)
+                        .count(),
+                    networkLatency, baselineAt);
+            while (!flight.empty() && flight.front().tick <= tick)
+                flight.pop_front();
+            return true;
+        }
+        if (found == flight.end() &&
+            std::any_of(retired.begin(), retired.end(), [&](const auto& value) {
+                return value.epoch == epoch && value.tick == tick;
+            }))
+            return false;
+        if ((found == flight.end() || epoch != sendEpoch || (baseline && tick <= baseline->tick)))
+            return false;
+        baseline = *found;
+        baselineAt = Clock::now();
+        if (!transportReceipt)
+            pacing.acknowledge(
+                baseline->wireBytes,
+                std::chrono::duration<double, std::milli>(baselineAt - baseline->transmitted)
+                    .count(),
+                networkLatency, baselineAt);
+        flight.erase(flight.begin(), std::next(found));
+        return true;
+    }
+    void epoch(std::uint32_t value) {
+        sendEpoch = value;
+    }
+    void retainRecovery() {
+        if (!flight.empty())
+            recovery = flight.back();
+    }
+    // netfix-seam:begin S190 wan_transport: comparisonInterval=180 and scoped wire flag
+    void setWanTransport(bool value) {
+        pacing.setWanTransport(value);
+    }
+    bool wanActive() const {
+        return pacing.wanActive();
+    }
+    void noteLoss() {
+        pacing.noteLoss();
+    }
+    std::optional<Writer> next(StateCompression& codec, int minimumLatency) {
+        this->minimumLatency = minimumLatency;
+        const bool wan = wanActive();
+        netfix::wan::ScopedWanWire wanScope(wan);
+        if (!sending && pending) {
+            // Reduce publication frequency when receipts fall behind. Keep
+            // parity groups intact instead of throttling individual datagrams.
+            constexpr auto congestedInterval = std::chrono::milliseconds(100);
+            const auto receiptBudget = std::max(200, 2 * std::max(0, minimumLatency));
+            if (oldestMs() > static_cast<unsigned>(receiptBudget) &&
+                Clock::now() - sentAt < congestedInterval)
+                return {};
+            // Bound outstanding work even on a lossy link. Dropping a receipt
+            // must not hold this window forever, but retiring every old frame
+            // immediately would flood a congested path with newer snapshots.
+            while (!flight.empty() && Clock::now() - flight.front().started >= lostStateAge)
+                flight.pop_front();
+            if (!pacing.ready(datagram::mtu, Clock::now()) ||
+                flight.size() >= window(minimumLatency) || !roomForWorldBytes() ||
+                cachedBytes() + pending->bytes.capacity() > maxCachedBytes)
+                return {};
+            sending = std::move(pending);
+            pending.reset();
+            sent = 0;
+            const auto began = Clock::now();
+            sentAt = began;
+            sendingStable = !sending->stable.empty();
+            if (sendingStable) {
+                Writer bundle(Message::world, sizeof(std::uint32_t) + sending->stable.size() +
+                                                  sending->bytes.size());
+                bundle.bytes.clear(); // Payload only, without a message tag.
+                bundle.blob(sending->stable);
+                bundle.bytes.insert(bundle.bytes.end(), sending->bytes.begin(),
+                                    sending->bytes.end());
+                sending->bytes = std::move(bundle.bytes);
+                sending->stable.clear();
+            }
+            auto raw = std::make_shared<const std::vector<std::uint8_t>>(std::move(sending->bytes));
+            std::vector<std::uint8_t> full;
+            std::size_t fullSize = 0;
+            sendingDelta = false;
+            sendingBase = 0;
+            prefixMs = 0;
+            const bool keyframe =
+                began - fullAt >= lostStateAge && (!baseline || began - baselineAt >= lostStateAge);
+            if (baseline && !keyframe) {
+                const auto prefixBegan = Clock::now();
+                auto delta = codec.compressWorld(*raw, *baseline->bytes);
+                prefixMs =
+                    std::chrono::duration<double, std::milli>(Clock::now() - prefixBegan).count();
+                full = std::move(delta);
+                sendingDelta = true;
+                sendingBase = baseline->tick;
+            }
+            // Usually the acknowledged prefix wins. Sample the alternative
+            // periodically, and immediately after reset or poor compression.
+            const unsigned comparisonInterval = wan ? netfix::wan::wanComparisonInterval : 30;
+            constexpr std::size_t poorPrefixNumerator = 3, poorPrefixDenominator = 4;
+            const bool compare =
+                !sendingDelta || !sinceComparison || sinceComparison >= comparisonInterval ||
+                full.size() >= raw->size() * poorPrefixNumerator / poorPrefixDenominator;
+            if (compare) {
+                auto independent = codec.compressWorld(*raw);
+                fullSize = independent.size();
+                if (!sendingDelta || independent.size() <= full.size()) {
+                    full = std::move(independent);
+                    sendingDelta = false;
+                    sendingBase = 0;
+                }
+                sinceComparison = 1;
+            } else {
+                ++sinceComparison;
+            }
+            if (!sendingDelta)
+                fullAt = began;
+            totals.raw += raw->size();
+            trace = {sending->tick, sendingBase, raw->size(), full.size(), fullSize, sendingDelta};
+            totals.full += fullSize;
+            if (fullSize)
+                totals.compared += full.size();
+            totals.wire += full.size();
+            ++totals.snapshots;
+            totals.deltas += sendingDelta;
+            sending->bytes = std::move(full);
+            sendEpoch = sending->epoch;
+            flight.push_back({sending->tick, std::move(raw), sending->bytes.size()});
+            flight.back().revision = sending->revision;
+            compressMs = std::chrono::duration<double, std::milli>(Clock::now() - began).count();
+        }
+        if (!sending)
+            return {};
+        const auto& value = *sending;
+        constexpr auto headerBytes = 1 + 8 * sizeof(std::uint32_t) + 4;
+        Writer w(Message::world, headerBytes + value.bytes.size());
+        w.u32(value.tick);
+        w.u32(sent);
+        w.u32(value.bytes.size());
+        if (!sent) {
+            w.u32(value.epoch);
+            w.u8((sendingDelta ? 1 : 0) | (sendingStable ? 2 : 0));
+            w.u32(sendingBase);
+            w.u32(value.revision);
+            w.u8(value.connected);
+            w.u8(value.pauseOwner);
+            w.u8(value.paused);
+            w.u32(value.inputSequence);
+        }
+        const auto chunk = std::span<const std::uint8_t>(value.bytes);
+        w.blob(chunk);
+        sent += chunk.size();
+        if (sent == value.bytes.size()) {
+            flight.back().complete = true;
+            sending.reset();
+        }
+        return w;
+    }
+    std::optional<WorldState> receive(Reader& r, StateCompression& codec) {
+        const auto tick = r.u32(), offset = r.u32(), size = r.u32();
+        if (!offset) {
+            if (!size || size > maxWorldSize + StateCompression::headerSize)
+                throw std::runtime_error("Invalid world state header");
+            assembling = WorldState{};
+            assembling->tick = tick;
+            assembling->epoch = r.u32();
+            const auto mode = r.u8();
+            receivingBase = r.u32();
+            if (mode > 3 || (!(mode & 1) && receivingBase))
+                throw std::runtime_error("Invalid world encoding header");
+            receivingDelta = (mode & 1) != 0;
+            receivingStable = (mode & 2) != 0;
+            assembling->revision = r.u32();
+            assembling->connected = r.u8();
+            assembling->pauseOwner = r.u8();
+            const auto paused = r.u8();
+            if (!(assembling->connected & 1) || assembling->connected > allPlayersMask ||
+                assembling->pauseOwner >= maxPlayers || paused > 1)
+                throw std::runtime_error("Invalid world roster");
+            assembling->paused = paused != 0;
+            assembling->inputSequence = r.u32();
+            total = size;
+        }
+        if (!assembling || assembling->tick != tick || total != size)
+            throw std::runtime_error("Invalid world state chunk");
+        const auto bytes = r.blobView(maxWorldSize + StateCompression::headerSize);
+        if (offset || bytes.size() != total)
+            throw std::runtime_error("Invalid datagram world size");
+        r.finish();
+        if (lastDecoded && tick <= *lastDecoded) {
+            assembling.reset();
+            return {};
+        }
+        const auto began = Clock::now();
+        netfix::wan::ScopedWanWire wanScope(wanActive());
+        if (receivingDelta) {
+            const auto found = std::find_if(decoded.begin(), decoded.end(), [&](const auto& value) {
+                return value.tick == receivingBase;
+            });
+            if (found == decoded.end()) {
+                assembling.reset();
+                return {};
+            }
+            assembling->bytes = codec.expandWorld(bytes, *found->bytes);
+        } else
+            assembling->bytes = codec.expandWorld(bytes);
+        expandMs = std::chrono::duration<double, std::milli>(Clock::now() - began).count();
+        decoded.push_back(
+            {tick, std::make_shared<const std::vector<std::uint8_t>>(assembling->bytes)});
+        while (decoded.size() > 2 * maxInFlightStates || cachedBytes() > maxCachedBytes)
+            decoded.pop_front();
+        lastDecoded = tick;
+        WorldState result = std::move(*assembling);
+        assembling.reset();
+        if (receivingStable) {
+            Reader bundle(result.bytes);
+            result.stable = bundle.blob(maxWorldSize);
+            const auto offset = sizeof(std::uint32_t) + result.stable.size();
+            if (result.stable.empty() || offset >= result.bytes.size())
+                throw std::runtime_error("Invalid world dependency payload");
+            result.bytes.erase(result.bytes.begin(), result.bytes.begin() + offset);
+        }
+        return result;
+    }
+    // netfix-seam:end S190
+};
+} // namespace isaac::lan

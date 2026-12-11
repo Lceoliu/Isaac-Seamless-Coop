@@ -1,0 +1,826 @@
+-- Embedded in the native extension. No Workshop registration or mod directory.
+local native = assert(_IsaacLan)
+local endpoint = _IsaacLanModules["core/endpoint"]
+local party = _IsaacLanModules["core/party"]
+local Phase = native.net_phases()
+local integration = assert(_IsaacLanModules)["api/public"]
+local registry = _IsaacLanModules["compat/mods/registry"]
+local game
+local owner = { Name = "Isaac LAN native extension" }
+local battleHud
+local function callback(id, fn)
+    Isaac.AddCallback(owner, id, fn)
+end
+callback(ModCallbacks.MC_PRE_MOD_UNLOAD, function(_, mod)
+    local handle = integration.modHandles[mod]
+    if handle then
+        handle:Close()
+    end
+end)
+callback(ModCallbacks.MC_POST_FAMILIAR_RENDER, function(_, familiar, offset)
+    if _IsaacLanState then
+        _IsaacLanState.renderTether(familiar, offset)
+    end
+end)
+callback(ModCallbacks.MC_POST_RENDER, function()
+    if _IsaacLanState then
+        _IsaacLanState.render()
+    end
+    if battleHud then
+        battleHud.render()
+    end
+end)
+function _IsaacLanMinimapRender()
+    if battleHud then
+        battleHud.renderMap()
+    end
+    -- netfix-seam:begin S90 netfix ui: the players' minimap marks in the game's own art
+    if rawget(_G, "_NetfixUi") then
+        _NetfixUi.minimap()
+    end
+    -- netfix-seam:end S90
+end
+local devilCombat = _IsaacLanModules["compat/routes/devil_combat"](
+    native,
+    _IsaacLanModules["compat/items/door_stop"]
+)
+callback(ModCallbacks.MC_POST_PEFFECT_UPDATE, devilCombat.update)
+local keeper = _IsaacLanModules["compat/characters/keeper"](native, RoomType, PickupVariant)
+local refreshFlatFileDoors = _IsaacLanModules["compat/items/flat_file"]({
+    native = native,
+    game = Game,
+    player = Isaac.GetPlayer,
+    trinket = TrinketType.TRINKET_FLAT_FILE,
+    curseRoom = RoomType.ROOM_CURSE,
+    doorSlots = DoorSlot.NUM_DOOR_SLOTS,
+})
+local friendlyFire = _IsaacLanModules["compat/rules/friendly_fire"]({
+    policy = _IsaacLanModules["compat/rules/pvp_damage"],
+    attacks = _IsaacLanModules["compat/rules/pvp_attacks"],
+    health = _IsaacLanModules["compat/rules/pvp_health"],
+    items = _IsaacLanModules["compat/items/pvp"],
+    native = native,
+    player = Isaac.GetPlayer,
+    entities = Isaac.GetRoomEntities,
+    hash = GetPtrHash,
+    ref = EntityRef,
+    frame = function()
+        return Game():GetFrameCount()
+    end,
+    paused = function()
+        return Game():IsPaused()
+    end,
+    contact = _IsaacLanModules["core/contacts"],
+    enums = {
+        entity = EntityType,
+        tear = TearFlags,
+        damage = DamageFlag,
+        collectible = CollectibleType,
+        effect = EffectVariant,
+    },
+})
+callback(ModCallbacks.MC_ENTITY_TAKE_DMG, function(_, entity, amount, flags, source)
+    return friendlyFire.damage(entity, amount, flags, source)
+end)
+callback(ModCallbacks.MC_USE_ITEM, function(_, item, _, player)
+    friendlyFire.useItem(item, player)
+end)
+callback(ModCallbacks.MC_PRE_USE_ITEM, function(_, item, _, player)
+    friendlyFire.beforeUseItem(item, player)
+end)
+local chat, feedback
+local function lootAllocation()
+    return _IsaacLanModules["compat/rules/loot_roll"]({
+        native = native,
+        player = Isaac.GetPlayer,
+        config = Isaac.GetItemConfig,
+        random = math.random,
+        enums = { item = ItemType },
+        chat = {
+            output = function(...)
+                return chat.output(...)
+            end,
+            roll = function(...)
+                return chat.roll(...)
+            end,
+        },
+    })
+end
+local allocation = lootAllocation()
+local placeNear = _IsaacLanModules["runtime/room_placement"]({
+    native = native,
+    game = Game,
+    player = Isaac.GetPlayer,
+    vector = Vector,
+    collision = GridCollisionClass,
+}).near
+local challenge
+local roomRules = _IsaacLanModules["runtime/room_rules"]({
+    native = native,
+    allocation = allocation,
+    allow = function(key)
+        return not challenge or challenge.allow(key)
+    end,
+    gather = _IsaacLanModules["compat/rules/room_gather"]({
+        native = native,
+        game = Game,
+        roomTypes = RoomType,
+        player = Isaac.GetPlayer,
+        placeNear = placeNear,
+    }),
+    charge = _IsaacLanModules["compat/rules/clear_charge"]({
+        native = native,
+        game = Game,
+        party = allocation.party,
+        scoped = allocation.scoped,
+        enums = {
+            shape = RoomShape,
+            room = RoomType,
+            trinket = TrinketType,
+            collectible = CollectibleType,
+            active = ActiveSlot,
+            charge = ItemConfig,
+        },
+    }),
+})
+local function goalRoute(goal)
+    return _IsaacLanModules["compat/routes/challenge_goal"]({
+        game = Game,
+        finish = native.net_finish_challenge,
+        chestEnding = native.rooms_chest_ending,
+        entities = Isaac.GetRoomEntities,
+        spawn = Isaac.Spawn,
+        zero = function()
+            return Vector(0, 0)
+        end,
+        enums = {
+            pickup = PickupVariant,
+            entity = EntityType,
+            grid = GridEntityType,
+            effect = EffectVariant,
+            room = RoomType,
+            stage = LevelStage,
+            stageType = StageType,
+        },
+    }, goal)
+end
+local battleRules = _IsaacLanModules["compat/challenges/battle_royale_rules"]
+local battleEnums = {
+    collectible = CollectibleType,
+    stage = LevelStage,
+    stageType = StageType,
+    transition = RoomTransitionAnim,
+    pool = ItemPoolType,
+    entity = EntityType,
+    pickup = PickupVariant,
+    damage = DamageFlag,
+    room = RoomType,
+    shape = RoomShape,
+    grid = GridEntityType,
+    effect = EffectVariant,
+}
+local battleVisibility = _IsaacLanModules["sync/map_visibility"]({
+    native = native,
+    game = Game,
+    fields = _IsaacLanModules["sync/fields"],
+    levelFlags = LevelStateFlag,
+})
+local battle = _IsaacLanModules["compat/challenges/battle_royale"]({
+    native = native,
+    game = Game,
+    player = Isaac.GetPlayer,
+    spawn = Isaac.Spawn,
+    vector = Vector,
+    ref = EntityRef,
+    random = math.random,
+    rules = battleRules,
+    enums = battleEnums,
+    visibility = battleVisibility,
+    rewards = _IsaacLanModules["compat/challenges/battle_royale_rewards"]({
+        game = Game,
+        entities = Isaac.GetRoomEntities,
+        config = Isaac.GetItemConfig,
+        spawn = Isaac.Spawn,
+        vector = Vector,
+        random = math.random,
+        enums = battleEnums,
+    }),
+    map = _IsaacLanModules["compat/challenges/battle_royale_map"]({
+        native = native,
+        rules = battleRules,
+        enums = battleEnums,
+        random = math.random,
+        entities = Isaac.GetRoomEntities,
+        resources = _IsaacLanModules["compat/challenges/battle_royale_resources"]({
+            native = native,
+            rules = battleRules,
+            enums = battleEnums,
+            random = math.random,
+        }),
+    }),
+})
+local shadows = _IsaacLanModules["compat/challenges/chasing_shadows"](Game, SeedEffect)
+local renderShadow = _IsaacLanModules["presentation/challenge_shadows"](
+    shadows.active,
+    native.sprite_has_shadow_layer
+)
+callback(ModCallbacks.MC_POST_PLAYER_RENDER, renderShadow)
+callback(ModCallbacks.MC_POST_NPC_RENDER, renderShadow)
+challenge = _IsaacLanModules["runtime/challenges"]({
+    native = native,
+    game = Game,
+    external = integration.challenges and integration.challenges.entries,
+    routes = {
+        lamb = goalRoute("lamb"),
+        mom = goalRoute("mom"),
+        heart = goalRoute("heart"),
+        blue_baby = goalRoute("blue_baby"),
+        battle_royale = battle,
+    },
+    effects = {
+        [battleRules.id] = battle,
+        [1007] = shadows,
+        [1008] = _IsaacLanModules["compat/challenges/crime_mode"](native),
+        [1006] = _IsaacLanModules["compat/challenges/delete_this"]({
+            party = allocation.party,
+            scoped = allocation.scoped,
+            tmtrainer = CollectibleType.COLLECTIBLE_TMTRAINER,
+        }),
+        [1002] = _IsaacLanModules["compat/challenges/luck_game"]({
+            allocation = lootAllocation(),
+            native = native,
+            game = Game,
+            config = Isaac.GetItemConfig,
+            spawn = Isaac.Spawn,
+            zero = function()
+                return Vector(0, 0)
+            end,
+            random = math.random,
+            items = _IsaacLanModules["compat/items/glitched"](native),
+            enums = {
+                item = ItemType,
+                trinket = TrinketType,
+                collectible = CollectibleType,
+                use = UseFlag,
+                active = ActiveSlot,
+                pill = PillEffect,
+                pickup = PickupVariant,
+                entity = EntityType,
+                stageType = StageType,
+            },
+        }),
+    },
+    -- netfix-seam:begin S112 autochess: and its map (onLayoutReady, canEnter)
+    maps = { [battleRules.id] = battle },
+    -- netfix-seam:end S112
+})
+_IsaacLanState.setChallenges(challenge)
+battleHud = _IsaacLanModules["presentation/battle_royale"]({
+    native = native,
+    rules = battleRules,
+    view = challenge.viewState,
+    game = Game,
+    sprite = Sprite,
+    vector = Vector,
+    color = Color,
+    screen = Isaac.WorldToScreen,
+    width = Isaac.GetScreenWidth,
+    height = Isaac.GetScreenHeight,
+})
+function _IsaacLanAllowChallengeEvent(event)
+    return challenge.allow(event)
+end
+function _IsaacLanMapView(begin, slot, record)
+    challenge.mapView(begin, slot, record)
+end
+callback(ModCallbacks.MC_POST_PICKUP_INIT, function(_, pickup)
+    challenge.pickup(pickup)
+end)
+callback(ModCallbacks.MC_POST_PICKUP_UPDATE, function(_, pickup)
+    challenge.pickup(pickup)
+end)
+callback(ModCallbacks.MC_PRE_PICKUP_COLLISION, function(_, pickup, collider)
+    keeper.collide(pickup, collider)
+    return challenge.collide(pickup, collider)
+end)
+callback(ModCallbacks.MC_POST_NEW_LEVEL, function()
+    devilCombat.reset()
+    challenge.level()
+end)
+callback(ModCallbacks.MC_PRE_SPAWN_CLEAN_AWARD, function()
+    challenge.clearAward()
+end)
+function _IsaacLanCollectiblePickup(...)
+    local accepted = challenge.collect(...)
+    if accepted ~= nil then
+        return accepted
+    end
+    return roomRules.collect(...)
+end
+function _IsaacLanPlayerRoomCleared(...)
+    roomRules.cleared(...)
+end
+function _IsaacLanChallengeStep()
+    challenge.step()
+    roomRules.step()
+    friendlyFire.step()
+    refreshFlatFileDoors()
+end
+function _IsaacLanCanEnterRoom(...)
+    return challenge.canEnter(...)
+end
+local lifecycleMessages = _IsaacLanModules["runtime/lifecycle_messages"](
+    native.net_lifecycle_send,
+    native.net_lifecycle_receive
+)
+local restart = _IsaacLanModules["runtime/restart"]({
+    running = Phase.running,
+    now = function()
+        return native.api_info().nowMs
+    end,
+    send = lifecycleMessages.restart.send,
+    receive = lifecycleMessages.restart.receive,
+    request = native.net_restart_request,
+    restart = function()
+        return native.net_restart(Seeds.Seed2String(Random()):gsub("%s", ""))
+    end,
+})
+local animationSkip = _IsaacLanModules["runtime/animation_skip"]({
+    running = Phase.running,
+    kinds = native.animation_skip_kinds(),
+    view = native.animation_skip_view,
+    request = native.animation_skip_request,
+    skip = native.animation_skip,
+    send = lifecycleMessages.animation.send,
+    receive = lifecycleMessages.animation.receive,
+    log = Isaac.DebugString,
+})
+local status, tick = {}, 0
+local lifecycle
+local continuedRun = false
+local savedPlayers, savedOptions = 0, 0
+local bindParty = _IsaacLanModules["runtime/party"](native, Isaac.GetPlayer)
+local function log(s)
+    Isaac.DebugString("ISAAC_LAN " .. s)
+end
+local observation = _IsaacLanModules["lanbot/observe"](
+    native,
+    integration,
+    _IsaacLanModules["lanbot/navigation"],
+    _IsaacLanModules["lanbot/terrain"],
+    _IsaacLanModules["lanbot/items"],
+    _IsaacLanState.actorPose,
+    function()
+        return status
+    end
+)
+local bot = _IsaacLanModules["lanbot"]({
+    info = native.api_info,
+    input = function(active, buttons)
+        assert(native.input_bot(active and 1 or 0, buttons))
+    end,
+    observe = observation.read,
+    clock = Isaac.GetTime,
+    log = function(message)
+        log("LANBOT " .. message)
+    end,
+}, _IsaacLanModules)
+local chatLimits = native.chat_limits()
+local emotes = native.emote_count and native.emote_count() or 0
+local playerOpacity = _IsaacLanModules["presentation/player_opacity"]({
+    party = party,
+    default = native.player_opacity(),
+    info = native.api_info,
+    apply = native.player_opacity,
+})
+chat = _IsaacLanModules["runtime/chat"]({
+    party = party,
+    limits = chatLimits,
+    commands = integration.chatCommands,
+    log = integration.log,
+    nonce = native.api_nonce,
+    clock = Isaac.GetTime,
+    send = native.chat_send,
+    receive = native.chat_receive,
+    execute = native.chat_execute,
+    revive = native.rooms_coop_revive,
+    roll = native.chat_roll,
+    dice = _IsaacLanModules["runtime/chat_dice"],
+    teleport = _IsaacLanModules["runtime/teleport"]({
+        party = party,
+        roomDefinitions = _IsaacLanModules["core/room_types"],
+        native = native,
+        game = Game,
+        player = Isaac.GetPlayer,
+        hash = GetPtrHash,
+        placeNear = placeNear,
+        enums = {
+            room = RoomType,
+            shape = RoomShape,
+            grid = GridRooms,
+        },
+        output = function(text, options)
+            return chat.output(text, options)
+        end,
+    }),
+    bot = bot.command,
+    opacity = playerOpacity.command,
+    latency = native.net_latency_compare and function(args, emit)
+        local action, destination = args:match("^%s*(%S+)%s*(.-)%s*$")
+        if not action then
+            emit("用法：/latency steam；/latency udp IP:端口；/latency status；/latency clear")
+            return
+        end
+        local ip, port
+        if action == "udp" then
+            ip, port = endpoint.parse(destination)
+            if not ip then
+                emit("请指定服务器：/latency udp IP:端口")
+                return
+            end
+        end
+        local result = native.net_latency_compare(action, ip, port)
+        local errors = {
+            not_guest = "请先作为玩家加入要测试的房间。",
+            wrong_endpoint = "当前连接不是指定路线或地址；请先加入对应房间。",
+            wait_samples = "样本不足，请连接后等几秒再试。",
+            unknown_action = "用法：/latency steam；/latency udp IP:端口；/latency status；/latency clear",
+        }
+        if result.code ~= "ok" then
+            emit(errors[result.code])
+            return
+        end
+        for _, route in ipairs({ "steam", "udp" }) do
+            local sample = result[route]
+            if sample then
+                emit(string.format("%s %s：%d 个样本，最低 %d／P50 %d／P95 %d ms",
+                    route == "steam" and "Steam P2P" or "直连 UDP", sample.endpoint,
+                    sample.samples, sample.minMs, sample.p50Ms, sample.p95Ms))
+            end
+        end
+        if not result.steam and not result.udp then
+            emit("没有已记录的线路；先加入房间，再采集 Steam 或直连数据。")
+        end
+    end,
+    feedback = function(text)
+        return feedback.submit(text, function(message)
+            chat.output(message, { audience = "self" })
+        end)
+    end,
+    emotes = emotes,
+    info = function()
+        local info = native.api_info()
+        info.hosting = status.hosting or 0
+        return info
+    end,
+    context = function(slot)
+        return native.rooms_positions()[tostring(slot)]
+    end,
+}, _IsaacLanModules["runtime/chat_wire"])
+local menuFonts = _IsaacLanModules["presentation/fonts"](native.presentation_assets.fonts)
+local chatUI = _IsaacLanModules["presentation/chat"]({
+    native = native,
+    font = function()
+        return menuFonts("small")
+    end,
+    game = Game,
+    options = Options,
+    chat = chat,
+    phase = Phase,
+    limits = chatLimits,
+    clock = Isaac.GetTime,
+    completion = _IsaacLanModules["presentation/chat_completion"](
+        _IsaacLanModules["core/room_types"],
+        chatLimits.commandBytes,
+        integration.chatCommands,
+        party
+    ),
+}, _IsaacLanModules["presentation/chat_layout"])
+function _IsaacLanChatRender()
+    chatUI.render(status)
+end
+-- Modes may yield shortcuts to the editor/wheel without consuming chat_ui_state's submit flags.
+function _IsaacLanChatBusy()
+    return chatUI.wheel == true or (chatUI.input and chatUI.input.open == true) or false
+end
+function _IsaacLanChatSubmit(text)
+    return chat.submit(text)
+end
+function _IsaacLanChatOutput(text, options)
+    return chat.output(text, options)
+end
+function _IsaacLanChatMessages()
+    return chat.messages
+end
+-- Automation entry for lab fixtures; players use /lanbot in the LAN chat.
+function _IsaacLanBotCommand(args)
+    Isaac.ConsoleOutput(bot.command(args) .. "\n")
+end
+function _IsaacLanBotFrame(frame)
+    bot.step(frame)
+end
+local registeredMods = _IsaacLanModules["compat/mods/observation"](registry, native.debug or debug)
+local phaseNames = {}
+for name, value in pairs(Phase) do
+    phaseNames[value] = name
+end
+feedback = _IsaacLanModules["diagnostics/feedback"]({
+    submit = native.feedback_submit,
+    poll = native.feedback_poll,
+    mods = function()
+        local names = {}
+        for _, mod in ipairs(registeredMods) do
+            names[#names + 1] = mod.Name or ""
+        end
+        return names
+    end,
+    context = function()
+        local info = native.api_info()
+        return table.concat({
+            "phase=" .. tostring(phaseNames[status.phase] or status.phase),
+            "hosting=" .. tostring(status.hosting or 0),
+            "players=" .. tostring(info.players),
+            "slot=" .. tostring(info.slot),
+            "ready=" .. tostring(info.ready),
+        }, "\n")
+    end,
+})
+function _IsaacLanViewCommitted()
+    challenge.view()
+    integration.commit()
+    local pve = _IsaacLanModules["netfix/victim_hits"]
+    local pvp = _IsaacLanModules["netfix/duel_victim_hits"]
+    if pve and pve.viewCommitted then pve.viewCommitted() end
+    if pvp and pvp.viewCommitted then pvp.viewCommitted() end
+end
+function _IsaacLanActionStep()
+    challenge.step()
+    roomRules.step()
+    friendlyFire.prepare()
+    refreshFlatFileDoors()
+    local info = native.api_info()
+    if info.ready == 1 then
+        _IsaacLanModules["compat/mods/goodtrip/authority"].observe()
+    end
+    integration.actions.step()
+    chat.step()
+end
+local function modFingerprint()
+    local parts = {}
+    for _, mod in ipairs(registeredMods) do
+        local name = mod.Name or ""
+        parts[#parts + 1] = string.pack(">I4", #name) .. name
+    end
+    local result = native.configuration_hash(table.concat(parts))
+    log("MOD_FINGERPRINT " .. (result ~= "" and result or "unknown"))
+    return result
+end
+local function apply(frame)
+    tick = frame
+end
+local function capture()
+    return _IsaacLanState.filterInput(assert(native.input_capture(-1)))
+end
+lifecycle = assert(_IsaacLanModules["runtime/session"])({
+    canStart = function()
+        -- netfix-seam:begin S107 netfix session_guard: a guest that cannot start loading says why
+        local guard = rawget(_G, "_NetfixSessionGuard")
+        if guard then
+            return guard.canStart(native)
+        end
+        -- netfix-seam:end S107
+        return native.input_ready()
+    end,
+    fail = native.net_fail,
+    start = function()
+        assert(native.net_engine_start())
+    end,
+    bindPlayers = function(restoredOrder)
+        bindParty(status, continuedRun, restoredOrder)
+    end,
+    enableRooms = function()
+        assert(native.rooms_enable())
+    end,
+    gate = function()
+        assert(
+            native.net_gate(
+                capture,
+                apply,
+                _IsaacLanState.captureTransfer,
+                _IsaacLanState.apply,
+                _IsaacLanState.present,
+                _IsaacLanState.beginFloor
+            )
+        )
+    end,
+    restoreRooms = function()
+        assert(native.net_restore_rooms())
+    end,
+    close = function(preserve)
+        if preserve == nil then
+            native.net_close()
+        else
+            native.net_close(preserve)
+        end
+        continuedRun = false
+    end,
+})
+local function prepareCheckpoint()
+    if lifecycle.prepare() then
+        log("READY players=" .. status.players)
+    end
+end
+callback(ModCallbacks.MC_POST_GAME_STARTED, function(_, continued)
+    devilCombat.reset()
+    friendlyFire.reset()
+    roomRules.reset()
+    game = Game()
+    if native.diagnostics_begin then
+        native.diagnostics_begin(
+            game:GetSeeds():GetStartSeedString(),
+            lifecycle.active() and (status.hosting == 1 and "host" or "client") or "solo",
+            continued and 1 or 0
+        )
+    end
+    challenge.reset()
+    _IsaacLanState.reset()
+    continuedRun = continued
+    if lifecycle.gameStarted(continued) then
+        challenge.gameStarted()
+        math.randomseed(game:GetSeeds():GetStartSeed())
+        log("GAME_STARTED " .. game:GetSeeds():GetStartSeedString())
+        if status.firstTick > 0 then
+            prepareCheckpoint()
+        end
+    end
+end)
+callback(ModCallbacks.MC_POST_UPDATE, function()
+    keeper.update()
+    if not lifecycle.initializing() or game:GetRoom():GetFrameCount() < 10 then
+        return
+    end
+    prepareCheckpoint()
+end)
+callback(ModCallbacks.MC_PRE_GAME_EXIT, function()
+    devilCombat.reset()
+    friendlyFire.reset()
+    roomRules.reset()
+    challenge.reset()
+    bot.reset()
+    integration.reset("session_ended")
+    if lifecycle.active() then
+        -- The native exit tail still owns save/progress guards, including
+        -- cancellation before the bridge has finished preparing.
+        lifecycle.close(1)
+    end
+    if native.diagnostics_end then
+        native.diagnostics_end()
+    end
+end)
+function _IsaacLanCommand(action, value)
+    if action == "host" then
+        bot.reset()
+        playerOpacity.reset()
+        chat.reset()
+        chatUI.reset()
+        lifecycle.close()
+        assert(native.input_virtual())
+        assert(native.net_host(tonumber(value), _IsaacLanFingerprint, modFingerprint()))
+        assert(native.net_configure_options(native.menu_room_options()), "无法载入房间规则")
+        savedPlayers, savedOptions = native.net_saved_info()
+    elseif action == "join" then
+        bot.reset()
+        playerOpacity.reset()
+        chat.reset()
+        chatUI.reset()
+        lifecycle.close()
+        assert(native.input_virtual())
+        local ip, port = endpoint.parse(value)
+        assert(ip, "无效的房主地址或端口")
+        assert(native.net_join(ip, port, _IsaacLanFingerprint, modFingerprint()))
+    elseif action:sub(1, 6) == "steam_" then
+        local operation = action:sub(7)
+        local mods = ""
+        if
+            operation == "create"
+            or operation == "join"
+            or operation == "accept"
+            or operation == "rejoin"
+        then
+            bot.reset()
+            playerOpacity.reset()
+            chat.reset()
+            chatUI.reset()
+            assert(native.input_virtual())
+            mods = modFingerprint()
+        end
+        assert(native.net_steam(operation, value or "", mods))
+    elseif action == "challenge" then
+        assert(native.net_challenge(assert(tonumber(value))), "无法选择联机挑战")
+    elseif action == "room_options" then
+        assert(native.net_configure_options(assert(tonumber(value))), "无法修改房间规则")
+        assert(
+            native.menu_room_options_save(tonumber(value)),
+            "规则已应用，但本机保存失败"
+        )
+    elseif action == "start" then
+        local seed, difficulty, roster = value:match("^([%w]+):(%d+):(%d[%d:]*)$")
+        local characters = {}
+        if roster and not roster:find("::", 1, true) and roster:sub(-1) ~= ":" then
+            for entry in roster:gmatch("%d+") do
+                characters[#characters + 1] = tonumber(entry)
+            end
+        end
+        if seed == "RANDOM" then
+            seed = Seeds.Seed2String(Random()):gsub("%s", "")
+        end
+        assert(
+            seed and #seed == 8 and Seeds.String2Seed(seed:sub(1, 4) .. " " .. seed:sub(5)) ~= 0,
+            "种子无效，请输入八位有效种子或留空随机生成"
+        )
+        assert(
+            #characters >= 2
+                and native.net_start(seed, tonumber(difficulty), table.unpack(characters))
+        )
+    elseif action == "retry_save" then
+        assert(native.net_retry_save(), "联机存档保存失败")
+        savedPlayers, savedOptions = native.net_saved_info()
+    elseif action == "resume" then
+        assert(
+            native.net_resume(),
+            "无法续玩：请检查人数、加入顺序、游戏版本和存档是否一致"
+        )
+    elseif action == "control" then
+        assert(native.net_command(tonumber(value)), "当前玩家没有执行此操作的权限")
+    elseif action == "reconnect" then
+        assert(native.net_reconnect(), "当前无法重连游戏")
+    elseif action == "leave" then
+        if lifecycle.active() then
+            assert(native.net_leave(), "当前无法离开游戏")
+        else
+            lifecycle.close()
+        end
+    elseif action == "choose" then
+        local character, ready = value:match("^(%d+):([01])$")
+        assert(character and native.net_choose(tonumber(character), tonumber(ready)))
+    elseif action == "choose_random" then
+        local group, ready = value:match("^([01]):([01])$")
+        assert(group and native.net_choose_random(tonumber(group), tonumber(ready)))
+    elseif action == "close" then
+        assert(not lifecycle.ready(), "A running game must exit through the shared pause menu")
+        lifecycle.close()
+    end
+end
+local chatSession = false
+function _IsaacLanFrame()
+    local previousPhase = status.phase
+    status = native.net_poll(_IsaacLanFingerprint)
+    if status.steamCreated then
+        assert(native.net_configure_options(native.menu_room_options()), "无法载入房间规则")
+    end
+    if status.phase == Phase.lobby and previousPhase ~= Phase.lobby then
+        savedPlayers, savedOptions = native.net_saved_info()
+    end
+    if
+        status.phase == Phase.lobby
+        or status.phase == Phase.running
+        or status.phase == Phase.waiting
+    then
+        chatSession = true
+    elseif
+        chatSession
+        and (
+            status.phase == Phase.idle
+            or status.phase == Phase.closed
+            or status.phase == Phase.failed
+        )
+    then
+        chatSession = false
+        playerOpacity.reset()
+        chat.reset()
+        chatUI.reset()
+    end
+    playerOpacity.step()
+    lifecycleMessages.poll()
+    restart.poll(status)
+    animationSkip.poll(status)
+    integration.poll()
+    chat.poll()
+    feedback.poll()
+    bot.poll()
+    if status.phase == Phase.running then
+        lifecycle.launch()
+    end
+    status.prepared = lifecycle.ready()
+    chatUI.step(status)
+    status.savedPlayers = savedPlayers
+    status.savedOptions = savedOptions
+    if lifecycle.ready() then
+        status.positions = native.rooms_positions()
+    end
+    return status
+end
+function _IsaacLanStatus()
+    return status
+end
+log("EMBEDDED_BRIDGE ready")

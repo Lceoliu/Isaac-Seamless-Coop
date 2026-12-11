@@ -1,0 +1,369 @@
+-- Movement invariants, independent of the game and packet timing.
+local root = arg[1] or "."
+local vector = {}
+vector.__index = vector
+function Vector(x, y)
+    return setmetatable({ X = x, Y = y }, vector)
+end
+function vector.__add(a, b)
+    return Vector(a.X + b.X, a.Y + b.Y)
+end
+function vector.__sub(a, b)
+    return Vector(a.X - b.X, a.Y - b.Y)
+end
+function vector.__mul(a, b)
+    return Vector(a.X * b, a.Y * b)
+end
+function vector:LengthSquared()
+    return self.X * self.X + self.Y * self.Y
+end
+local function close(a, b)
+    assert(math.abs(a.X - b.X) < 0.00001 and math.abs(a.Y - b.Y) < 0.00001)
+end
+-- The native loader executes this chunk without retaining its return value.
+_IsaacLanPrediction = nil
+assert(loadfile(root .. "/src/bridge/presentation/prediction.lua"))()
+local prediction =
+    assert(_IsaacLanPrediction, "Native prediction bootstrap did not publish its API")
+local right, left, stop = Vector(1, 0), Vector(-1, 0), Vector(0, 0)
+local origin, speed, dt = Vector(100, 200), 1, 1 / 60
+-- A stream of fresh local samples does not prove the host is still accepting
+-- them. A sustained blackout must stop speculative travel, not just evict history.
+local stalled = prediction.new(origin)
+stalled:confirm(origin, 0, stop, 0)
+for sequence = 1, 60 do
+    stalled:step(right, sequence, speed, dt)
+end
+local heldPosition = stalled.display
+for sequence = 61, 240 do
+    close(stalled:step(right, sequence, speed, dt), heldPosition)
+end
+assert(stalled.velocity:LengthSquared() == 0, "Blackout retained speculative inertia")
+stalled:confirm(heldPosition, 239, stop, 120)
+for sequence = 241, 250 do
+    stalled:step(right, sequence, speed, dt)
+end
+assert(stalled.display.X > heldPosition.X, "Fresh authority did not resume local walking")
+-- A higher render rate can evict history before the time budget is exhausted.
+-- New host ticks with the same old input ACK must not refund that evicted time.
+for _, hz in ipairs({ 30, 60, 144, 500 }) do
+    local bounded = prediction.new(origin)
+    bounded:confirm(origin, 0, stop, 0)
+    for sequence = 1, hz do
+        bounded:step(right, sequence, speed, 1 / hz)
+    end
+    bounded:confirm(origin, 0, stop, 1)
+    bounded:step(right, hz + 1, speed, 1 / hz)
+    assert(bounded.velocity:LengthSquared() == 0, "Repeated ACK renewed evicted prediction time")
+    bounded:confirm(origin, hz + 1, stop, 2)
+    bounded:step(right, hz + 2, speed, 1 / hz)
+    assert(bounded.velocity.X > 0, "Fresh ACK failed to retire evicted prediction time")
+end
+-- A late authority offset must not turn into a one-frame jump, including when
+-- subsequent confirmations keep arriving during recovery. Input remains live.
+for _, error in ipairs({ 12, 24, 48, 80 }) do
+    local recovering = prediction.new(Vector(0, 0))
+    recovering:confirm(Vector(error, 0), 0, Vector(0, 0), 1)
+    local previous = recovering.display.X
+    for frame = 1, 120 do
+        if frame % 2 == 0 then
+            recovering:confirm(Vector(error, 0), frame - 1, Vector(0, 0), frame)
+        end
+        local current = recovering:step(stop, frame, speed, dt, true).X
+        assert(
+            current >= previous and current - previous <= 2.00001,
+            "Late authority correction exceeded its display speed budget"
+        )
+        previous = current
+    end
+    assert(math.abs(previous - error) < 0.01, "Bounded correction never converged")
+end
+-- The bound is a vector distance per second, independent of render rate.
+for _, rate in ipairs({ 30, 60, 120 }) do
+    local recovering = prediction.new(Vector(0, 0))
+    recovering:confirm(Vector(48, 36), 0, stop, 1)
+    for frame = 1, rate * 2 do
+        local previous = recovering.display
+        local current = recovering:step(stop, frame, speed, 1 / rate, true)
+        assert((current - previous):LengthSquared() <= (120 / rate + 0.00001) ^ 2)
+    end
+    assert((recovering.display - Vector(48, 36)):LengthSquared() < 0.0001)
+end
+-- Measured J510 web half tick: friction precedes both movement and walking.
+local web = prediction.new(Vector(310.66775512695, 280))
+web:reset(web.position, 0, Vector(2.4830493927002 * 60, 0))
+local slowed = web:step(right, 1, 1, dt, false, nil, 0.86602538824081)
+assert(math.abs(slowed.X - 312.81814575195) < 0.0001)
+assert(math.abs(web.velocity.X / 60 - 2.421275138855) < 0.0001)
+local p = prediction.new(origin)
+p:confirm(origin, 0)
+local started = p:step(right, 1, speed, dt)
+close(started, origin)
+assert(p.velocity.X > 0, "Local acceleration waited for a packet")
+local initialVelocity = p.velocity.X
+p:step(left, 1, speed, dt)
+assert(p.velocity.X < initialVelocity, "Local turn waited for the next sample")
+-- The render lead on a reversal cannot change the replayed position or velocity.
+local turn = prediction.new(origin)
+for sequence = 1, 7 do
+    turn:step(right, sequence, speed, dt)
+end
+local beforeTurn = turn.position
+turn:step(left, 8, speed, dt)
+assert(turn.position.X > beforeTurn.X and turn.velocity.X > 0)
+assert(turn.display.X < turn.position.X and turn.position.X - turn.display.X <= 8)
+close(turn.pending[#turn.pending].position, turn.position)
+turn:confirm(turn.position, 8, turn.velocity, 8)
+local displayed = turn.display
+close(turn:step(left, 8, speed, 0), displayed)
+turn:reset(origin, 0)
+close(turn:step(stop, 1, speed, dt), origin)
+-- Release applies friction locally, preserving native inertia rather than
+-- stopping instantly and being dragged onward by late authority positions.
+for sequence = 2, 30 do
+    p:step(right, sequence, speed, dt)
+    if sequence == 20 then
+        p:confirm(p.position, sequence, p.velocity, sequence)
+    end
+end
+local beforeRelease = p.display.X
+local movingVelocity = p.velocity.X
+p:step(stop, 31, speed, dt)
+assert(p.display.X > beforeRelease and p.velocity.X < movingVelocity)
+for sequence = 32, 100 do
+    p:step(stop, sequence, speed, dt)
+end
+assert(p.velocity.X < 0.1, "Released movement did not settle")
+-- Acknowledgement compares historical movement, retaining the unsent preview.
+p = prediction.new(origin)
+p:step(right, 1, speed, dt)
+local acknowledgedPosition = p.display
+p:step(right, 2, speed, dt)
+local preview = p.display
+p:confirm(acknowledgedPosition, 1)
+close(p.display, preview)
+p:step(stop, 3, speed, 0)
+close(p.display, preview)
+-- Repeated confirmations cannot consume or move the same preview twice.
+p:confirm(acknowledgedPosition, 1)
+p:step(stop, 3, speed, 0)
+close(p.display, preview)
+-- Authoritative corrections converge without an immediate positional jump,
+-- while fresh input retains exactly the same contribution during correction.
+local moving, neutral = prediction.new(origin), prediction.new(origin)
+for _, model in ipairs({ moving, neutral }) do
+    model:confirm(Vector(101, 200), 0)
+end
+moving:step(right, 1, speed, dt)
+neutral:step(right, 1, speed, dt)
+local expected = moving.display
+moving:confirm(Vector(102, 200), 1)
+close(moving.display, expected)
+assert(moving:step(stop, 2, speed, dt).X > expected.X)
+local a, b = prediction.new(origin), prediction.new(origin)
+a:confirm(Vector(120, 200), 0)
+b:confirm(Vector(120, 200), 0)
+a:step(right, 1, speed, dt)
+b:step(stop, 1, speed, dt)
+assert(a.velocity.X > b.velocity.X, "Correction filtered fresh input")
+a:step(right, 2, speed, dt)
+b:step(stop, 2, speed, dt)
+assert(a.display.X > b.display.X, "Correction filtered fresh movement")
+for sequence = 2, 60 do
+    b:step(stop, sequence, speed, dt)
+end
+assert(math.abs(b.display.X - 120) < 0.01)
+-- Clipped presentation must not build up hidden velocity at a wall;
+-- repeated authority confirmations retain the blocked position.
+p = prediction.new(origin)
+for sequence = 1, 20 do
+    p:step(right, sequence, speed, dt)
+    p:clip(origin)
+    p:confirm(origin, sequence)
+    close(p.display, origin)
+    assert(p.velocity:LengthSquared() < 40 ^ 2, "Wall clipping accumulated hidden velocity")
+end
+close(
+    p:step(stop, 21, speed, dt, false, function()
+        return origin
+    end),
+    origin
+)
+-- Teleports and room resets discard history, inertia and corrections.
+p:step(right, 22, speed, dt)
+p:confirm(Vector(600, 200), 22)
+close(p:step(stop, 23, speed, dt), Vector(600, 200))
+p:reset(origin, 23)
+close(p:step(stop, 24, speed, dt), origin)
+-- Clock anomalies and an unacknowledged stall stay bounded.
+p = prediction.new(origin)
+close(p:step(right, 1, speed, -1), origin)
+p:step(right, 1, speed, 5)
+p:step(right, 1, speed, 5)
+local capped = p.display
+close(p:step(right, 1, speed, 5), capped)
+assert(capped.X - origin.X < 30)
+print("PASS local acceleration, inertia, historical correction, walls and resets")
+
+-- A host tick can move under held input without consuming another sample.
+-- Repeated ack 10 must not freeze its authority position or retain old inertia.
+p = prediction.new(Vector(0, 0))
+p:confirm(Vector(0, 0), 10, stop, 100)
+p:confirm(Vector(20, 0), 10, stop, 101)
+for _ = 1, 60 do
+    p:step(stop, 10, speed, dt)
+end
+assert(math.abs(p.display.X - 20) < 0.001, "Same-ack authority motion was ignored")
+p:confirm(Vector(2, 0), 10, stop, 100)
+close(p:step(stop, 10, speed, 0), Vector(20, 0))
+p = prediction.new(origin)
+for sequence = 1, 10 do
+    p:step(right, sequence, speed, dt)
+end
+assert(p.velocity.X > 100)
+p:confirm(p.display, 10, stop, 200)
+local stopped = p.display
+close(p:step(stop, 11, speed, dt), stopped)
+close(p.velocity, stop)
+
+-- Replaying pending direction/duration from a stopped authority must match a
+-- fresh prediction from that same state, including a turn within one sample.
+p = prediction.new(origin)
+p:step(right, 1, speed, dt)
+p:step(left, 2, speed, dt)
+p:step(right, 2, speed, dt)
+p:confirm(origin, 1, stop, 1)
+p:step(stop, 3, speed, 0)
+local fresh = prediction.new(origin)
+fresh:step(left, 2, speed, dt)
+fresh:step(right, 2, speed, dt)
+close(p.velocity, fresh.velocity)
+close(p.position, fresh.position)
+for sequence = 3, 300 do
+    p:step(stop, sequence, speed, dt)
+end
+assert(#p.pending <= 120, "Missing acknowledgements grew unbounded history")
+print("PASS same-ack host ticks, stale ticks, authoritative velocity and bounded input replay")
+
+-- A delayed packet may cover more than the teleport threshold while the guest
+-- has already predicted that ordinary walk. Keep the still-unacknowledged path
+-- and reconcile from the displayed point instead of snapping back to the packet.
+p = prediction.new(origin)
+p:confirm(origin, 0, stop, 0)
+local delayedPosition, delayedVelocity
+for sequence = 1, 28 do
+    p:step(right, sequence, 2, dt)
+    if sequence == 22 then
+        delayedPosition, delayedVelocity = p.position, p.velocity
+    end
+end
+local beforeDelayed = p.display
+assert((delayedPosition - origin):LengthSquared() > 96 ^ 2)
+p:confirm(delayedPosition, 22, delayedVelocity, 11)
+close(p.display, beforeDelayed)
+assert(#p.pending == 6, "Delayed walking confirmation discarded unacknowledged input")
+close(p:step(stop, 28, speed, 0), beforeDelayed)
+-- A genuine displacement away from both the previous authority and the
+-- predicted walk must still discard that path immediately.
+p:confirm(Vector(600, 400), 120, stop, 60)
+close(p:step(stop, 121, speed, dt), Vector(600, 400))
+assert(#p.pending == 1)
+print("PASS sparse walking confirmations preserve movement and true teleports reset it")
+
+-- Captured from J510 player updates at 30 Hz: starts, releases, reversals and
+-- perpendicular turns at MoveSpeed 0.6, 1, 1.3 and 2. Velocities in the fixture
+-- are native units per half tick; the predictor stores units per second.
+local samples = assert(io.open(root .. "/tests/fixtures/prediction_motion.csv", "r"))
+samples:read("*l")
+local previousTick, previousSpeed, checked = nil, nil, 0
+for line in samples:lines() do
+    local values = {}
+    for value in line:gmatch("[^,]+") do
+        values[#values + 1] = assert(tonumber(value))
+    end
+    local tick, x, y, vx, vy, dx, dy, moveSpeed = table.unpack(values)
+    if previousTick and tick == previousTick + 1 and moveSpeed == previousSpeed then
+        p:confirm(p.position, previousTick, p.velocity, previousTick)
+        p:step(Vector(dx, dy), tick, moveSpeed, 1 / 30)
+        assert(
+            (p.position - Vector(x, y)):LengthSquared() < 0.002 ^ 2,
+            "Native walking position diverged at speed " .. moveSpeed .. ", tick " .. tick
+        )
+        assert(
+            (p.velocity * (1 / 60) - Vector(vx, vy)):LengthSquared() < 0.00001 ^ 2,
+            "Native walking velocity diverged at speed " .. moveSpeed .. ", tick " .. tick
+        )
+        checked = checked + 1
+    else
+        p = prediction.new(Vector(x, y))
+        p:reset(Vector(x, y), tick, Vector(vx, vy) * 60)
+    end
+    previousTick, previousSpeed = tick, moveSpeed
+end
+samples:close()
+assert(checked == 160, "Missing native walking samples")
+print("PASS native walking traces across speeds, releases, reversals and turns")
+
+-- A non-grid entity (or a script) can pin a body against a contact without
+-- populating room tiles. Repeat delayed input ACKs while holding into it.
+do
+    local contact = prediction.new(origin)
+    contact:confirm(origin, 0, stop, 0)
+    local function drive(model, held, frame, accepted, velocity)
+        if frame % 2 == 0 and frame > 8 then
+            model:confirm(accepted, frame - 8, velocity, frame)
+        end
+        return model:step(held, frame, 1, dt)
+    end
+    for frame = 1, 100 do
+        drive(contact, right, frame, origin, stop)
+    end
+    assert(
+        (contact.display - origin):LengthSquared() < 0.01,
+        "Kept walking into a confirmed entity contact"
+    )
+    for frame = 101, 107 do
+        contact:step(left, frame, 1, dt)
+    end
+    assert(
+        contact.display.X < origin.X - 1,
+        "Contact prevented reversing away before the next packet"
+    )
+    contact:reset(origin, 0, stop)
+    local diagonal = Vector(0.6, 0.8)
+    local tangent = Vector(-0.8, 0.6)
+    local function slidePoint(frame)
+        return origin + tangent * (frame * 0.5)
+    end
+    for frame = 1, 100 do
+        drive(contact, diagonal, frame, slidePoint(math.max(0, frame - 8)), tangent * 30)
+    end
+    local dx = contact.display - origin
+    assert(
+        math.abs(dx.X * diagonal.X + dx.Y * diagonal.Y) < 0.2 and dx.Y > 20,
+        "Oblique entity contact lost its tangent"
+    )
+    for frame = 101, 125 do
+        drive(
+            contact,
+            diagonal,
+            frame,
+            slidePoint(92) + diagonal * (frame - 100) * 2,
+            diagonal * 120
+        )
+    end
+    dx = contact.display - origin
+    assert(
+        dx.X * diagonal.X + dx.Y * diagonal.Y > 45,
+        "Removing an obstacle retained a stale contact"
+    )
+    contact:reset(origin, 125, stop)
+    for frame = 126, 135 do
+        contact:step(diagonal, frame, 1, dt)
+    end
+    assert(
+        contact.display.X > origin.X and contact.display.Y > origin.Y,
+        "A new room retained contact constraints"
+    )
+end
+print("PASS stationary and oblique entity contacts, immediate escape, removal and room reset")

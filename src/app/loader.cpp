@@ -1,0 +1,135 @@
+// Automatic loader. The original multimedia API is forwarded unchanged.
+// The engine adapter is initialized after Windows releases the loader lock,
+// before the game's executable entry point can discover profiles or load Lua.
+#include <windows.h>
+#include <cstdint>
+#include <cwchar>
+#include <cstring>
+#include "app/extension_loader.h"
+
+namespace {
+[[noreturn]] void unavailableExport(const char* name, unsigned ordinal) {
+    const auto detail = *name ? std::wstring(name, name + std::strlen(name))
+                              : L"ordinal " + std::to_wstring(ordinal);
+    const auto message =
+        isaac::startup::message({isaac::startup::Code::systemExport, L"winmm.dll", {}, detail});
+    MessageBoxW(nullptr, message.c_str(), L"Isaac LAN", MB_OK | MB_ICONERROR);
+    TerminateProcess(GetCurrentProcess(),
+                     isaac::startup::value(isaac::startup::Code::systemExport));
+    __builtin_unreachable();
+}
+} // namespace
+
+extern "C" {
+FARPROC lan_winmm_functions[193]{};
+#define WINMM_EXPORT(index, ordinal, name)                                                         \
+    void lan_winmm_missing_##index() {                                                             \
+        unavailableExport(name, ordinal);                                                          \
+    }                                                                                              \
+    __attribute__((naked)) void lan_winmm_##index() {                                              \
+        __asm__ volatile("jmp *_lan_winmm_functions+" #index "*4");                                \
+    }
+#include "app/loader_exports.inc"
+#undef WINMM_EXPORT
+}
+namespace {
+void* entry = nullptr;
+WORD entryBytes = 0;
+wchar_t executable[MAX_PATH]{};
+std::size_t imageSize{};
+void restoreEntry() {
+    DWORD old;
+    if (!VirtualProtect(entry, 2, PAGE_EXECUTE_READWRITE, &old))
+        TerminateProcess(GetCurrentProcess(),
+                         isaac::startup::value(isaac::startup::Code::entryRestore));
+    __atomic_exchange_n(static_cast<WORD*>(entry), entryBytes, __ATOMIC_SEQ_CST);
+    FlushInstructionCache(GetCurrentProcess(), entry, 2);
+    DWORD ignored;
+    VirtualProtect(entry, 2, old, &ignored);
+}
+DWORD WINAPI initialize(void*) {
+    isaac::loader::Extension loaded;
+    try {
+        loaded = isaac::loader::load(std::filesystem::path(executable).parent_path(),
+                                     ISAAC_LAN_VERSION, GetModuleHandleW(nullptr), imageSize);
+    } catch (...) {
+        loaded.failure = {isaac::startup::Code::extensionLoad, executable, {}, {}};
+    }
+    const DWORD result =
+        loaded.bootstrap ? loaded.bootstrap(nullptr) : isaac::startup::value(loaded.failure.code);
+    if (result) {
+        const auto message = isaac::loader::failureMessage(loaded, result);
+        MessageBoxW(nullptr, message.c_str(), L"Isaac LAN", MB_OK | MB_ICONERROR);
+        TerminateProcess(GetCurrentProcess(), result);
+        return result;
+    }
+    restoreEntry();
+    // Marked lab runner waits for both initialization and entry restoration;
+    // its independent pre-entry isolation gate must not race this worker.
+    wchar_t eventName[128]{};
+    if (GetEnvironmentVariableW(L"ISAAC_LAN_LAB_LOADER_READY", eventName, 128)) {
+        const auto ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, eventName);
+        if (ready) {
+            SetEvent(ready);
+            CloseHandle(ready);
+        }
+    }
+    return 0;
+}
+bool forwardExports() {
+    wchar_t path[MAX_PATH]{};
+    if (!GetSystemDirectoryW(path, MAX_PATH) || wcslen(path) + 11 >= MAX_PATH)
+        return false;
+    wcscat(path, L"\\winmm.dll");
+    const auto system = LoadLibraryW(path);
+    if (!system)
+        return false;
+#define WINMM_EXPORT(index, ordinal, name)                                                         \
+    lan_winmm_functions[index] =                                                                   \
+        GetProcAddress(system, *(name) ? (name) : MAKEINTRESOURCEA(ordinal));                      \
+    if (!lan_winmm_functions[index]) {                                                             \
+        auto missing = lan_winmm_missing_##index;                                                  \
+        memcpy(&lan_winmm_functions[index], &missing, sizeof(missing));                            \
+    }
+#include "app/loader_exports.inc"
+#undef WINMM_EXPORT
+    return true;
+}
+bool gateEntry() {
+    const auto length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+    if (!length || length >= MAX_PATH)
+        return false;
+    const auto filename = wcsrchr(executable, L'\\');
+    if (!filename || _wcsicmp(filename + 1, L"isaac-ng.exe"))
+        return true;
+    const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || nt->Signature != IMAGE_NT_SIGNATURE ||
+        nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386)
+        return false;
+    imageSize = nt->OptionalHeader.SizeOfImage;
+    entry = reinterpret_cast<void*>(base + nt->OptionalHeader.AddressOfEntryPoint);
+    memcpy(&entryBytes, entry, 2);
+    DWORD old;
+    if (!VirtualProtect(entry, 2, PAGE_EXECUTE_READWRITE, &old))
+        return false;
+    __atomic_exchange_n(static_cast<WORD*>(entry), static_cast<WORD>(0xfeeb), __ATOMIC_SEQ_CST);
+    FlushInstructionCache(GetCurrentProcess(), entry, 2);
+    DWORD ignored;
+    VirtualProtect(entry, 2, old, &ignored);
+    const auto worker = CreateThread(nullptr, 0, initialize, nullptr, 0, nullptr);
+    if (!worker) {
+        restoreEntry();
+        return false;
+    }
+    CloseHandle(worker);
+    return true;
+}
+} // namespace
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
+    if (reason != DLL_PROCESS_ATTACH)
+        return TRUE;
+    DisableThreadLibraryCalls(instance);
+    return forwardExports() && gateEntry();
+}

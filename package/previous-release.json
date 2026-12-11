@@ -1,0 +1,12 @@
+{
+  "release": {
+    "product": "Isaac-Seamless-Coop",
+    "version": "0.13.1",
+    "revision": 28
+  },
+  "files": {
+    "winmm.dll": "a846f9a220e8799ab7592c4dbf8aeea5a61745fb658bcca14a678e9a13f9143c",
+    "isaac-lan/backends/repentance_plus/isaac_lan_probe.dll": "d943a77df8090d94de978468bdd319305942e15c2e1c6fb0ef23913ebd76686e",
+    "isaac-lan/backends/repentance/isaac_lan_probe.dll": "e17d3ecd6fec394f8a2c89a3dfeca6ad2354981092e4f127b8f3819a957920c9"
+  }
+}
