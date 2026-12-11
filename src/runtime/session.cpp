@@ -1983,6 +1983,18 @@ int bridgeFailure(lua_State* L) {
     lua.pushBoolean(L, needsExit);
     return 1;
 }
+// Dedicated hosts and their guests dismiss the ending without writing a run save.
+int exitEngine(lua_State* L) {
+    const bool save = lua.checkInteger(L, 1) != 0;
+    if (!view.gated || !session || session->phase() != lan::Phase::running) {
+        lua.pushBoolean(L, false);
+        return 1;
+    }
+    rooms::requestExit(save);
+    authorizedExit = true;
+    lua.pushBoolean(L, true);
+    return 1;
+}
 int progressState(lua_State* L) {
     if (lua.getTop(L) == 0) {
         lan::Writer bytes(lan::Message::world);
@@ -2643,6 +2655,7 @@ bool bind(lua_State* L, HMODULE module, isaac::lua::Version version) {
     function("net_fail", bridgeFailure);
     function("net_progress", progressState);
     function("progress_values", progressValues);
+    function("net_engine_exit", exitEngine);
     function("net_resume", resumeSession);
     function("net_restore_rooms", restoreRooms);
     function("net_saved_info", savedInfo);
