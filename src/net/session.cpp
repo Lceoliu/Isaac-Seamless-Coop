@@ -1329,7 +1329,11 @@ bool Session::beginEnding(unsigned ending, const Progress& progress, bool comple
     w.u8(completed);
     w.progress(progress);
     for (unsigned slot = 1; slot < impl->playerCount; ++slot)
-        if (auto& p = impl->peers[slot]; p && p->accepted && p->ready && !p->waiting) {
+        // Start and ending are ordered control messages. An initial loader can
+        // queue the ending before its native engine reports ready; a waiting
+        // spectator or a peer still restoring a checkpoint is not in that run yet.
+        if (auto& p = impl->peers[slot];
+            p && p->accepted && !p->waiting && (p->ready || !p->checkpoint)) {
             // The terminal event precedes finish/EOF. Never append an unfinished
             // view after it, even when the engine exits during this update.
             try {

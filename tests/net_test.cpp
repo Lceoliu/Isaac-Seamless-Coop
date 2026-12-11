@@ -1026,6 +1026,19 @@ void floorRejoin() {
               "loading; no input-history replay");
 }
 void endingEvents() {
+    // A terminal event is ordered after start even when a remote engine is still loading.
+    {
+        Group group(2);
+        require(group.peers[0]->beginEnding(6), "Ending before guest readiness was rejected");
+        require(group.peers[1]->ready(), "Late engine readiness was rejected");
+        std::optional<Ending> event;
+        until([&] {
+            group.poll();
+            event = group.peers[1]->takeEnding();
+            return event.has_value();
+        });
+        require(event == Ending{6, {}, false}, "Late-ready guest missed its ending");
+    }
     // Exercise the catalog's actual terminal IDs: a rule must never encode
     // explicit completion as the protocol's game-over event.
     for (const auto& definition : isaac::compat::challenges::definitions) {
