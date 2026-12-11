@@ -26,7 +26,8 @@ void insertText(std::string value) {
         for (unsigned char c : value) {
             const bool digit = c >= '0' && c <= '9';
             const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-            if (*field == TextField::address ? lan::hostAddressCharacter(c)
+            if (*field == TextField::label ? c >= 32 && c != 127
+                : *field == TextField::address ? lan::hostAddressCharacter(c)
                                              : digit || (*field == TextField::seed && letter))
                 filtered += *field == TextField::seed && c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c;
         }
@@ -478,6 +479,7 @@ void beginField(TextField kind, std::string_view value) {
     fieldResult = 0;
     fieldEditor.reset();
     fieldEditor.characterLimit = kind == TextField::address ? lan::maxHostAddressLength
+                                 : kind == TextField::label   ? 48
                                  : kind == TextField::port  ? 5
                                                             : 8;
     insertText(std::string(value));

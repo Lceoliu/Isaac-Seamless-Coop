@@ -11,6 +11,7 @@
 #include "core/netfix/last_server.h"
 #include "core/netfix/pause_row.h"
 #include "core/netfix/roster.h"
+#include "core/netfix/steam_ice.h"
 #include "core/netfix/steam_invites.h"
 #include "core/netfix/trace.h"
 #include "core/netfix/ui.h"
@@ -1333,7 +1334,8 @@ void hudLease() {
             when = frame;
         }
     // The last renewed frame already ticked above; count only the frames without a renewal.
-    expect(stale == 1 && when == hud::staleFrames, "stale once after staleFrames without a renewal");
+    expect(stale == 1 && when == hud::staleFrames,
+           "stale once after staleFrames without a renewal");
     expect(!lease.active(), "given back: inactive until the next call");
 }
 
@@ -1378,6 +1380,19 @@ void codePatch() {
     outside.offset = c::window;
     expect(!c::valid(outside), "a byte outside the window is not valid");
 }
+
+void steamIce() {
+    expect(findFeature("steam_ice") == Feature::steamIce, "steam_ice registered");
+    expect((localOnly & bit(Feature::steamIce)) != 0, "steam_ice is local only");
+    expect(announced(bit(Feature::steamIce)) == 0, "steam_ice stays off the wire");
+    const auto parsed = parseSwitches("[features]\nsteam_ice = true\n");
+    expect(parsed.warnings.empty() && parsed.enabled == bit(Feature::steamIce),
+           "steam_ice parsed cleanly");
+    const auto off = steam_ice::currentPolicy(0);
+    expect(!off.enabled && off.iceEnableMask == 0, "steam_ice off policy");
+    const auto on = steam_ice::currentPolicy(bit(Feature::steamIce));
+    expect(on.enabled && on.iceEnableMask == 6 && on.icePenaltyMs == 0, "steam_ice on policy");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1409,5 +1424,6 @@ int main(int argc, char** argv) {
                      {"pause-row", pauseRow},
                      {"hud", hudRules},
                      {"hud-lease", hudLease},
-                     {"code-patch", codePatch}});
+                     {"code-patch", codePatch},
+                     {"steam-ice", steamIce}});
 }

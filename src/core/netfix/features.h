@@ -53,7 +53,8 @@ namespace isaac::netfix {
 // and reduced idle applied cadence; announced, in effect when both ends list it (with local tuning
 // active on enabled endpoints). fastPublish: opts dedicated hosts into the headless rendering
 // policy. dedicatedIsolation: dedicated-session guest isolation; announced, in effect when both
-// ends list it.
+// ends list it. steamIce: enables SteamNetworkingSockets native ICE direct P2P (Private | Public,
+// ICE_Penalty = 0) with automatic SDR relay fallback; local only.
 enum class Feature : std::uint8_t {
     channel,
     experimentalKinds,
@@ -69,14 +70,15 @@ enum class Feature : std::uint8_t {
     world,
     wanTransport,
     fastPublish,
-    dedicatedIsolation
+    dedicatedIsolation,
+    steamIce
 };
 struct FeatureInfo {
     std::string_view name;
     std::uint16_t version; // Changes whenever the capability's wire behaviour changes.
 };
 // Indexed by Feature. Append only; never reuse a retired position.
-inline constexpr std::array<FeatureInfo, 15> features{{{"channel", 1},
+inline constexpr std::array<FeatureInfo, 16> features{{{"channel", 1},
                                                        {"experimental_kinds", 1},
                                                        {"diagnostics", 1},
                                                        {"victim_hits", 4},
@@ -90,7 +92,8 @@ inline constexpr std::array<FeatureInfo, 15> features{{{"channel", 1},
                                                        {"world", 2},
                                                        {"wan_transport", 1},
                                                        {"fast_publish", 1},
-                                                       {"dedicated_isolation", 1}}};
+                                                       {"dedicated_isolation", 1},
+                                                       {"steam_ice", 1}}};
 using FeatureMask = std::uint32_t;
 static_assert(features.size() <= 32, "FeatureMask holds at most 32 capabilities");
 // Names travel in the caps message: 1-32 characters of [a-z0-9._], all distinct.
@@ -114,10 +117,10 @@ constexpr FeatureMask bit(Feature feature) {
     return FeatureMask{1} << static_cast<unsigned>(feature);
 }
 // Local permissions: never listed in the caps message; in effect whenever the local switch is on.
-inline constexpr FeatureMask localOnly = bit(Feature::experimentalKinds) |
-                                         bit(Feature::diagnostics) | bit(Feature::hostHalfInput) |
-                                         bit(Feature::ui) | bit(Feature::steamInvites) |
-                                         bit(Feature::sessionGuard) | bit(Feature::fastPublish);
+inline constexpr FeatureMask localOnly =
+    bit(Feature::experimentalKinds) | bit(Feature::diagnostics) | bit(Feature::hostHalfInput) |
+    bit(Feature::ui) | bit(Feature::steamInvites) | bit(Feature::sessionGuard) |
+    bit(Feature::fastPublish) | bit(Feature::steamIce);
 // The part of a switch mask that is announced to the peer.
 constexpr FeatureMask announced(FeatureMask enabled) {
     return enabled & ~localOnly;

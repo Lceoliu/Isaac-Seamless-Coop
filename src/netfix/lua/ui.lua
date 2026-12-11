@@ -502,6 +502,8 @@ function M.panelLabels(lang, status, huds, hidden, mapHeld, since)
                 seat > 0
                 and ((status.connected or 0) >> seat) & 1 == 1
                 and M.pingShown(ms, mapHeld)
+                and (not _IsaacLanModules or not _IsaacLanModules["netfix/online_entry"]
+                     or _IsaacLanModules["netfix/online_entry"].showPing())
             then
                 entry.ping = T(lang, "ping", ms)
             end

@@ -53,6 +53,7 @@ def test_shipped_switches_are_measured_ones_only():
         "ui": "true",
         "steam_invites": "true",
         "session_guard": "true",
+        "steam_ice": "true",
     }
 
 

@@ -9,9 +9,9 @@
 | [`PRODUCT`](PRODUCT) | 定义发行包名与产品名称（`Seamless Coop`） |
 | [`VERSION`](VERSION) | 当前平台扩展修订号（`28`），与平台版本号共同构成完整构建标识 |
 | [产品默认配置](netfix.product.ini) | 产品安装器随包默认开启的开关集合；玩家已有 `isaac-lan/seamless-coop.ini` 缺失新键时通过 `withProductDefaults()` 自动补齐，显式写过的值保持不变 |
-| [完整开关模板](netfix.example.ini) | 全部 15 个 `[features]` 开关的完整说明与默认值模板（全部默认 `false`） |
+| [完整开关模板](netfix.example.ini) | 全部 16 个 `[features]` 开关的完整说明与默认值模板（全部默认 `false`） |
 
-## 2. 全部 15 个功能开关（[开关定义](../src/core/netfix/features.h)）
+## 2. 全部 16 个功能开关（[开关定义](../src/core/netfix/features.h)）
 
 ### 2.1 产品随包默认开启（普通合作 + 手感 + 联机保护）
 
@@ -23,6 +23,7 @@
 | `ui` | v1 | 仅本机 | 联机入口（继续上次服务器）、大厅/状态纸条、队友编号、高延迟标、小地图图块染色、聊天与暂停横幅（中/英跟随） |
 | `steam_invites` | v1 | 仅本机 | 拦截针对 Isaac LAN 房间（`isaac_lan=room-v1`）的 Steam 邀请/`+connect_lobby`，防止原版官方联机抢大厅 |
 | `session_guard` | v1 | 仅本机 | 加入或对局期间作废迟到的官方联机请求，阻止虚空卡死并及时反馈失败/房主离开 |
+| `steam_ice` | v1 | 仅本机 | 为 Steam P2P 套接字启用原生 ICE 打洞直连（`Private \| Public`，`ICE_Penalty = 0`），打通后绕过 SDR 中继压低延迟，失败自动回退 SDR；直连会向同房好友暴露 IP，`false` 遵循 Steam 网络设置（并非强制中继）；要避免共享 IP，请在 Steam 中设为从不共享 |
 
 ### 2.2 公网传输与专用服务器优化
 

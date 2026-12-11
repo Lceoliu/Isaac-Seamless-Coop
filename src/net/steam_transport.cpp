@@ -1,4 +1,5 @@
 #include "net/steam_transport.h"
+#include "core/netfix/steam_ice.h"
 #include "net/datagram_protocol.h"
 #include "net/protocol.h"
 #include <isteamnetworkingsockets.h>
@@ -9,6 +10,9 @@
 #include <sstream>
 
 namespace isaac::lan::steam {
+static_assert(isaac::netfix::steam_ice::directCandidateMask ==
+              (k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_Private |
+               k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_Public));
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr size_t maxRequests = 16;
@@ -91,8 +95,14 @@ class SocketRoute final : public Transport {
         group = sockets.CreatePollGroup();
         if (!group)
             return false;
+        SteamNetworkingConfigValue_t options[2]{};
+        const int optionCount = buildP2POptions(options, isaac::netfix::switches().enabled());
+        const SteamNetworkingConfigValue_t* optionPtr = optionCount > 0 ? options : nullptr;
+        if (optionCount > 0 && logger)
+            logger("steam_p2p=ice_enabled mask=" + std::to_string(options[0].m_val.m_int32) +
+                   " ice_penalty=" + std::to_string(options[1].m_val.m_int32));
         if (self == host) {
-            listener = sockets.CreateListenSocketP2P(virtualPort, 0, nullptr);
+            listener = sockets.CreateListenSocketP2P(virtualPort, optionCount, optionPtr);
             if (!listener)
                 return false;
             inbox.listener = listener;
@@ -101,7 +111,7 @@ class SocketRoute final : public Transport {
         }
         SteamNetworkingIdentity identity{};
         identity.SetSteamID64(host);
-        auto h = sockets.ConnectP2P(identity, virtualPort, 0, nullptr);
+        auto h = sockets.ConnectP2P(identity, virtualPort, optionCount, optionPtr);
         if (!h)
             return false;
         peers.emplace(host, h);
@@ -262,6 +272,14 @@ class SocketRoute final : public Transport {
     }
 };
 } // namespace
+int buildP2POptions(SteamNetworkingConfigValue_t (&options)[2], std::uint32_t featureMask) {
+    const auto policy = isaac::netfix::steam_ice::currentPolicy(featureMask);
+    if (!policy.enabled)
+        return 0;
+    options[0].SetInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable, policy.iceEnableMask);
+    options[1].SetInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Penalty, policy.icePenaltyMs);
+    return 2;
+}
 std::shared_ptr<Transport> Transport::open(Api& api, Id host, Logger logger) {
     if (!host || !api.local)
         return {};

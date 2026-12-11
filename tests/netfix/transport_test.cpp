@@ -4,10 +4,12 @@
 #include "net/session.h"
 #include "net/network_io.h"
 #include "net/datagram_protocol.h"
+#include "net/steam_transport.h"
 #include "net/netfix/channel.h"
 #include "support/account_datagrams.h"
 #include "test_support.h"
 #include "udp_relay.h"
+#include <steamnetworkingtypes.h>
 #include <windows.h>
 #include <atomic>
 #include <chrono>
@@ -389,6 +391,23 @@ void udpRelay() {
     messages(fixture);
     expect(fixture.relay->received.load() > 0, "relay carried nothing");
 }
+
+void steamIceOptions() {
+    SteamNetworkingConfigValue_t options[2]{};
+    expect(lan::steam::buildP2POptions(options, 0) == 0, "steam_ice off emits no options");
+    const int count = lan::steam::buildP2POptions(options, bit(Feature::steamIce));
+    expect(count == 2, "steam_ice on emits two options");
+    expect(options[0].m_eValue == k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable &&
+               options[0].m_eDataType == k_ESteamNetworkingConfig_Int32 &&
+               options[0].m_val.m_int32 ==
+                   (k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_Private |
+                    k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_Public),
+           "steam_ice sets Private|Public ICE candidates");
+    expect(options[1].m_eValue == k_ESteamNetworkingConfig_P2P_Transport_ICE_Penalty &&
+               options[1].m_eDataType == k_ESteamNetworkingConfig_Int32 &&
+               options[1].m_val.m_int32 == 0,
+           "steam_ice removes ICE penalty");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -401,5 +420,6 @@ int main(int argc, char** argv) {
                      {"route-choice-race", routeChoiceRace},
                      {"route-product", routeProduct},
                      {"udp-lan", udpLan},
-                     {"udp-relay", udpRelay}});
+                     {"udp-relay", udpRelay},
+                     {"steam-ice-options", steamIceOptions}});
 }

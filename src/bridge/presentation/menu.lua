@@ -58,11 +58,14 @@ function _IsaacLanMenuOpen(returning, transport)
     if idle(status.phase or Phase.idle) and not status.recovering then
         if transport == "steam" or status.transport == "steam" then
             ui.page = "steam"
-        elseif not returning and (_IsaacLan.menu_official or status.steamAvailable
-            or rawget(_G, "_NetfixUi")) then
+        elseif
+            not returning
+            and (_IsaacLan.menu_official or status.steamAvailable or rawget(_G, "_NetfixUi"))
+        then
             ui.page = "modes"
         end
     end
+    if ui.page == "modes" and online and rawget(_G, "_NetfixUi") then online.open() end
     ui.selection, ui.editing = 1, nil
     ui.ruleReturn, ui.listScroll, ui.modReturn = nil, nil, nil
     ui.autoReturn, ui.autoScroll = nil, nil
@@ -347,7 +350,9 @@ function _IsaacLanMenuRender(
         end
     end
     if not visible then
-        renderPing(status, assets[10])
+        if not online or not rawget(_G, "_NetfixUi") or online.showPing() then
+            renderPing(status, assets[10])
+        end
         if (status.skipVotes or 0) ~= 0 then
             renderSkip(status, assets[10], message)
         else
@@ -377,16 +382,31 @@ function _IsaacLanMenuRender(
         -- netfix-seam:end S85
         return false
     end
-    local onlineEntry = online and rawget(_G, "_NetfixUi") and ui.page == "modes" and idle(phase)
-        and not status.recovering and not status.steamCanRejoin and status.transport ~= "steam"
+    local onlineEntry = online
+        and rawget(_G, "_NetfixUi")
+        and ui.page == "modes"
+        and idle(phase)
+        and not status.recovering
+        and not status.steamCanRejoin
+        and status.transport ~= "steam"
     if onlineEntry then
         assets.fill.Scale = Vector(width / 480, height / 270)
-        assets.fill.Color = Color(0, 0, 0, 1, -.84, -.86, -.86)
+        assets.fill.Color = Color(0, 0, 0, 1, -0.20, -0.25, -0.26)
         assets.fill:Render(Vector.Zero)
-        assets.sketches.Color = Color(.34, .30, .30, .28)
         assets.sketches:RenderLayer(0, origin)
-        assets.sketches.Color = Color(1, 1, 1, 1)
-        return online.render(ui, status, assets, origin, text, hit, key, clicked, moved, typed, endpoint)
+        return online.render(
+            ui,
+            status,
+            assets,
+            origin,
+            text,
+            hit,
+            key,
+            clicked,
+            moved,
+            typed,
+            endpoint
+        )
     end
     characterChoices, characterCatalog = _IsaacLan.net_characters()
     characterCatalog = characterCatalog or {}

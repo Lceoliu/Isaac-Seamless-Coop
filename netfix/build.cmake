@@ -72,7 +72,8 @@ if(BUILD_TESTING)
         pause-row
         hud
         hud-lease
-        code-patch)
+        code-patch
+        steam-ice)
         add_test(NAME netfix.${test_case} COMMAND netfix_core_test ${test_case})
         set_tests_properties(netfix.${test_case} PROPERTIES TIMEOUT 30 LABELS "offline;netfix")
     endforeach()
@@ -142,6 +143,14 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/netfix/lua"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/bridge")
         set_tests_properties(netfix.ui-lua PROPERTIES TIMEOUT 30 LABELS "offline;lua;netfix")
+        add_test(
+            NAME netfix.online-entry-lua
+            COMMAND
+                "${NETFIX_LUA}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/netfix/online_entry_test.lua"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/netfix/lua"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/bridge")
+        set_tests_properties(netfix.online-entry-lua PROPERTIES TIMEOUT 30 LABELS
+                                                                "offline;lua;netfix")
         add_test(NAME netfix.world-lua
                  COMMAND "${NETFIX_LUA}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/netfix/world_test.lua"
                          "${CMAKE_CURRENT_SOURCE_DIR}/src/netfix/lua")
@@ -240,6 +249,7 @@ function(netfix_engine)
     target_compile_definitions(netfix_loader_product_test PRIVATE NETFIX_PRODUCT=1)
     add_executable(netfix_transport_test tests/netfix/transport_test.cpp)
     target_include_directories(netfix_transport_test PRIVATE src tests)
+    target_include_directories(netfix_transport_test SYSTEM PRIVATE vendor/steamnet)
     target_compile_definitions(netfix_transport_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(netfix_transport_test PRIVATE isaac_lan_net winmm)
     if(MINGW)
@@ -255,7 +265,8 @@ function(netfix_engine)
         route-fence
         route-reconnect
         route-choice-race
-        route-product)
+        route-product
+        steam-ice-options)
         add_test(NAME netfix.${test_case} COMMAND netfix_transport_test ${test_case})
         set_tests_properties(netfix.${test_case} PROPERTIES TIMEOUT 45 LABELS
                                                             "offline;network;netfix")

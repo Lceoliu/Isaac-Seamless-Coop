@@ -210,6 +210,7 @@ int beginText(lua_State* L) {
     const char* field = lua.toString(L, 2, nullptr);
     const auto kind = field && std::strcmp(field, "seed") == 0   ? chat_input::TextField::seed
                       : field && std::strcmp(field, "port") == 0 ? chat_input::TextField::port
+                                                                 : field && std::strcmp(field, "label") == 0 ? chat_input::TextField::label
                                                                  : chat_input::TextField::address;
     menuText = value ? value : "";
     chat_input::beginField(kind, menuText);
