@@ -678,26 +678,36 @@ callback(ModCallbacks.MC_PRE_GAME_EXIT, function()
     end
 end)
 function _IsaacLanCommand(action, value)
-    if action == "host" then
+    if action == "host" or action == "room_create" then
         bot.reset()
         playerOpacity.reset()
         chat.reset()
         chatUI.reset()
         lifecycle.close()
         assert(native.input_virtual())
-        assert(native.net_host(tonumber(value), _IsaacLanFingerprint, modFingerprint()))
+        if action == "room_create" then
+            assert(native.net_roomcode("", value == "private" and 1 or 0, _IsaacLanFingerprint, modFingerprint()))
+        else
+            assert(native.net_host(tonumber(value), _IsaacLanFingerprint, modFingerprint()))
+        end
         assert(native.net_configure_options(native.menu_room_options()), "无法载入房间规则")
         savedPlayers, savedOptions = native.net_saved_info()
-    elseif action == "join" then
+    elseif action == "room_join" or action == "join" then
         bot.reset()
         playerOpacity.reset()
         chat.reset()
         chatUI.reset()
         lifecycle.close()
         assert(native.input_virtual())
-        local ip, port = endpoint.parse(value)
-        assert(ip, "无效的房主地址或端口")
-        assert(native.net_join(ip, port, _IsaacLanFingerprint, modFingerprint()))
+        if action == "room_join" then
+            local privacy, code = value:match("^(%d):([A-Z2-7]+)$")
+            assert(code and #code == 13, "请输入 13 位房间码")
+            assert(native.net_roomcode(code, tonumber(privacy), _IsaacLanFingerprint, modFingerprint()))
+        else
+            local ip, port = endpoint.parse(value)
+            assert(ip, "无效的房主地址或端口")
+            assert(native.net_join(ip, port, _IsaacLanFingerprint, modFingerprint()))
+        end
     elseif action:sub(1, 6) == "steam_" then
         local operation = action:sub(7)
         local mods = ""

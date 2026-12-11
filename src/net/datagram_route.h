@@ -30,6 +30,9 @@ inline std::string accountIdentity(std::uint64_t account) {
 class DatagramRoute {
   public:
     enum class State { connecting, connected, closed };
+    virtual bool steamIdentity() const { return true; }
+    virtual std::uintptr_t readableEvent() const { return 0; }
+    virtual std::string connectionError() const { return "Steam P2P connection unavailable"; }
     virtual State state() = 0;
     virtual ~DatagramRoute() = default;
     virtual std::uint64_t localAccount() const = 0;

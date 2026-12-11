@@ -1422,7 +1422,21 @@ function M.draw(text, message, ui, rows, assets, origin, centered, addresses, ch
         end
     end
     messages = nil
-    if phase == PHASE.lobby and status.transport ~= "steam" then
+    if phase == PHASE.lobby and status.transport == "roomcode" then
+        local now = status.nowMs or 0
+        if not ui.codeAt or now-ui.codeAt >= 500 then
+            ui.codeAt=now
+            local code, stats = _IsaacLan.net_roomcode_info()
+            ui.roomCodeFooter = (lang=="en" and "Room code: " or "房间码：") .. (code~="" and code or "…")
+            local paths={}
+            for id,mode in stats:gmatch('"([1-4])":%s*{%s*"Mode":"([^"]+)"') do
+                paths[#paths+1]="P"..id.." "..(mode=="relay" and (lang=="en" and "relay" or "中继") or (lang=="en" and "direct" or "直连"))
+            end
+            ui.codePaths=table.concat(paths,"  ")
+        end
+        text(ui.roomCodeFooter or "",25,239,10,INK)
+        text(ui.codePaths or "",25,251,10,INK)
+    elseif phase == PHASE.lobby and status.transport ~= "steam" then
         local footer = M.footer(
             lang,
             status.hosting == 1,

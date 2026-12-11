@@ -459,6 +459,22 @@ do
     equal(e.commands[1] and e.commands[1].action, "join", "left button connects")
 end
 
+-- The new entry is opt-in to the native feature; its code editor routes to the
+-- standard lobby and never treats a code as an IP address.
+do
+    local e=makeEnv()
+    _IsaacLan.net_roomcode=function() end
+    for _=1,3 do e.draw(nil,Key.down) end
+    e.draw(nil,Key.enter);equal(e.mod.getState().view,"roomcode","new room-code entry")
+    e.draw(nil,Key.down);e.draw(nil,Key.enter)
+    e.draw(nil,Key.enter,false,false,"short")
+    equal(e.mod.getState().modal,"room_code","invalid room code remains editable")
+    e.draw(nil,Key.enter,false,false,"abcd-efgh-ijklm")
+    equal(e.commands[1].action,"room_join","room code uses its own transport")
+    equal(e.commands[1].value,"0:ABCDEFGHIJKLM","paste normalizes case and separators")
+    equal(e.ui.page,"lan","uses native game lobby")
+end
+
 if failures > 0 then
     os.exit(1)
 end

@@ -38,6 +38,7 @@ class Session {
               const LobbyAccess& access = {}, std::shared_ptr<DatagramRoute> route = {});
     bool reconnect();
     const std::shared_ptr<DatagramRoute>& route() const;
+    bool onSteam() const;
     std::span<const std::string> accountSeats() const;
     PlayerRoster playerRoster() const;
     void poll();

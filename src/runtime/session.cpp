@@ -1,3 +1,4 @@
+#include "net/roomcode_route.h"
 #include "engine/item_effects.h"
 #include "engine/lua_api.h"
 #include "runtime/session.h"
@@ -329,7 +330,7 @@ std::optional<InputClock::time_point> rejoinAt;
 // or the player explicitly leaves. Never restart a failed restore in a loop.
 bool guestRecovery = false;
 frontend::LobbyMenu lobbyMenu() {
-    return (session && session->route()) || steamRooms.active() || steamRooms.canRejoin()
+    return (session && session->onSteam()) || steamRooms.active() || steamRooms.canRejoin()
                ? frontend::LobbyMenu::steam
                : frontend::LobbyMenu::lan;
 }
@@ -967,7 +968,7 @@ void newSession(const char* fingerprint) {
 }
 bool reconnectGuest();
 bool disconnectedSteamGuestAtMenu() {
-    return session && session->route() && !session->isHost() && !view.gated && !launch.requested &&
+    return session && session->onSteam() && !session->isHost() && !view.gated && !launch.requested &&
            (session->phase() == lan::Phase::failed || session->phase() == lan::Phase::closed);
 }
 bool lostSteamGuestAtMenu() {
@@ -1036,7 +1037,7 @@ int comparePathLatency(lua_State* L) {
         if (!session || session->isHost() ||
             (session->phase() != lan::Phase::lobby && session->phase() != lan::Phase::running)) {
             code = "not_guest";
-        } else if (steam != static_cast<bool>(session->route()) ||
+        } else if ((session->route() && !session->onSteam()) || steam != session->onSteam() ||
                    (!steam && (session->hostAddress() != lua.checkString(L, 2, nullptr) ||
                                session->port() != lua.checkInteger(L, 3)))) {
             code = "wrong_endpoint";
@@ -1107,6 +1108,38 @@ int steamList(lua_State* L) {
         lua.rawSetI(L, -2, ++index);
     }
     return 1;
+}
+std::weak_ptr<lan::RoomCodeRoute> roomCarrier;
+int roomOpen(lua_State* L) {
+    const std::string code = lua.checkString(L, 1, nullptr);
+    const bool privacy = lua.checkInteger(L, 2) != 0;
+    const char* fingerprint = lua.checkString(L, 3, nullptr);
+    const char* mods = lua.checkString(L, 4, nullptr);
+    if (session || !retryArchive()) { lua.pushBoolean(L, false); return 1; }
+    newSession(fingerprint);
+    try {
+        auto r = lan::openRoomCode(code, privacy);
+        roomCarrier = r;
+        const auto id = localPlayerId(archivePath().parent_path() / L"player-id.txt");
+        const bool ok = code.empty()
+            ? session->host(0, sessionFingerprint, mods, personalAccess(), r, id)
+            : session->join({}, 0, sessionFingerprint, id, mods, personalAccess(), r);
+        lua.pushBoolean(L, ok);
+    } catch (const std::exception& e) { fail(e.what()); lua.pushBoolean(L,false); }
+    return 1;
+}
+int roomInfo(lua_State* L) {
+    auto r=roomCarrier.lock(); lua.pushString(L,r?r->label().c_str():"");
+    lua.pushString(L,r?r->measurements().c_str():"{}");
+    const auto stats=session?session->routeLatency():lan::RouteLatencyWindow::Stats{};
+    lua.pushInteger(L,stats.samples);lua.pushInteger(L,stats.p50);lua.pushInteger(L,stats.p95);
+    return 5;
+}
+int roomLabDrop(lua_State* L) {
+    auto r=roomCarrier.lock();
+    if(r && std::filesystem::is_regular_file(archivePath().parent_path() / L"roomcode-lab.test"))
+        r->dropDirectForLab(lua.checkInteger(L,1),lua.checkInteger(L,2)!=0);
+    return 0;
 }
 int host(lua_State* L) {
     const auto port = lua.checkInteger(L, 1);
@@ -1238,7 +1271,7 @@ int poll(lua_State* L) {
         rejoinAt.reset();
         if (session && !view.gated) {
             if (session->reconnect()) {
-                if (session->route())
+                if (session->onSteam())
                     steamRooms.reconnected(session->route());
                 if (logger)
                     logger("network_return=RECONNECTING");
@@ -1304,7 +1337,7 @@ int poll(lua_State* L) {
     }
     lua.pushBoolean(L, !session && steamRooms.canRejoin());
     lua.setField(L, -2, "steamCanRejoin");
-    lua.pushString(L, lobbyMenu() == frontend::LobbyMenu::steam ? "steam" : "udp");
+    lua.pushString(L, session && session->route() && !session->onSteam() ? "roomcode" : lobbyMenu() == frontend::LobbyMenu::steam ? "steam" : "udp");
     lua.setField(L, -2, "transport");
     integer("tick", nextTick);
     integer("verified", session && session->verifiedTick() ? *session->verifiedTick() : -1ll);
@@ -1878,11 +1911,11 @@ int close(lua_State* L) {
     const bool guestExit =
         gameExit && session && !session->isHost() && (view.gated || launch.requested);
     const auto menu = lobbyMenu();
-    const bool canRecover = !session || !session->route() || steamRooms.active();
+    const bool canRecover = !session || !session->onSteam() || steamRooms.active();
     const bool retry = guestExit && canRecover &&
                        ((session->phase() == lan::Phase::failed && !guestRecovery) ||
                         (session->phase() == lan::Phase::closed && guestRecovery));
-    const bool steamRetry = retry && session->route() && steamRooms.beginRecovery();
+    const bool steamRetry = retry && session->onSteam() && steamRooms.beginRecovery();
     guestRecovery = gameExit && canRecover && (guestRecovery || retry);
     const bool returning = gameExit && view.playingEnding && !restartState.exiting && session &&
                            session->returnToLobby();
@@ -1932,7 +1965,7 @@ int close(lua_State* L) {
     return 0;
 }
 bool reconnectGuest() {
-    if (!session || session->isHost() || rejoinAt || (session->route() && !steamRooms.active()) ||
+    if (!session || session->isHost() || rejoinAt || (session->onSteam() && !steamRooms.active()) ||
         (guestRecovery && session->phase() != lan::Phase::failed) ||
         (session->phase() != lan::Phase::running && session->phase() != lan::Phase::failed &&
          session->phase() != lan::Phase::closed))
@@ -2631,6 +2664,9 @@ bool bind(lua_State* L, HMODULE module, isaac::lua::Version version) {
     function("net_steam", steamAction);
     function("net_steam_list", steamList);
     function("net_host", host);
+    function("net_roomcode", roomOpen);
+    function("net_roomcode_info", roomInfo);
+    function("net_roomcode_lab_drop", roomLabDrop);
     function("net_join", join);
     function("net_poll", poll);
     lua.pushInteger(L, lan::maxPlayers);

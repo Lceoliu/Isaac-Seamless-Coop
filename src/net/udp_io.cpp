@@ -917,7 +917,7 @@ void NetworkIo::runDatagrams() {
                             }
                             auto pipe = std::make_shared<ConnectionPipe>(true);
                             pipe->build = e.listener->build;
-                            if (e.host->route)
+                            if (e.host->route && e.host->route->steamIdentity())
                                 pipe->remoteAccount = addressAccount(event.peer->address);
                             e.connections.emplace(event.peer, std::make_unique<DatagramConnection>(
                                                                   event.peer, pipe, true));
@@ -968,6 +968,8 @@ void NetworkIo::runDatagrams() {
             for (const auto& e : endpoints)
                 if (!e.host->route)
                     handles.push_back(e.host->event);
+                else if (auto event = e.host->route->readableEvent())
+                    handles.push_back(reinterpret_cast<HANDLE>(event));
             // ENet timers need service even without socket readiness. Main-thread
             // publication/input wakes this wait immediately.
             if (WaitForMultipleObjects(handles.size(), handles.data(), FALSE,

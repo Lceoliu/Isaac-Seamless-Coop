@@ -4,6 +4,8 @@ BUG 修复、需求新增和日常重构按影响范围执行离线回归与必�
 
 ## 构建与产物
 
+Windows 引擎后端现在还需 Go 1.23+ 来静态链接房间码传输。玩家不需要安装 Go；网络部署见[房间码联机](room-code-networking.md)。
+
 构建命令见[项目 README](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/README.md#源码构建)：C++20、Windows x86 工具链，以及指定版本的 Dear ImGui／MinHook 源码。CMake 默认启用 `BUILD_TESTING`，只构建产物可设为 `OFF`。
 
 原生后端在配置时通过 `-DISAAC_LAN_BACKEND=repentance_plus`（默认，忏悔＋）或 `-DISAAC_LAN_BACKEND=repentance`（忏悔）选择；未知标识和仅有元数据的未完成后端立即失败。两个版本使用独立构建目录，两端使用同一游戏版本和扩展构建，不能混联。原版的能力、资源与调用边界见 [忏悔参考](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/docs/native-backend-repentance.md)。

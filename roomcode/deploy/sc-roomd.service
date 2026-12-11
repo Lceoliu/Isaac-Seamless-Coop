@@ -1,0 +1,19 @@
+[Unit]
+Description=Seamless Coop room code signaling and datagram relay
+After=network.target
+
+[Service]
+ExecStart=/opt/sc-roomd/sc-roomd -listen :3479 -cert /etc/sc-roomd/service.pem -key /etc/sc-roomd/service.key
+User=sc-roomd
+Group=sc-roomd
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=96M
+CPUQuota=30%
+LimitNOFILE=2048
+
+[Install]
+WantedBy=multi-user.target

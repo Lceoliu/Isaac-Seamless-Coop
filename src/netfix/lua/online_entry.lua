@@ -153,7 +153,7 @@ local function beginText(field, value)
     state.editing = field
     local n = native()
     if n.menu_text_begin then
-        n.menu_text_begin(value or "", field == "add_name" and "label" or "ip")
+        n.menu_text_begin(value or "", (field == "add_name" or field == "room_code") and "label" or "ip")
     end
 end
 
@@ -476,6 +476,25 @@ end
 
 local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, typed, endpoint)
     drawPaperModal(origin)
+    if state.modal == "room_code" then
+        if state.editing and typed ~= nil then state.roomCode = typed:upper():gsub("[%s%-]", "") end
+        local function join()
+            if #state.roomCode ~= 13 or not state.roomCode:match("^[A-Z2-7]+$") then
+                state.errorText = tr("请输入 13 位房间码", "Enter the 13-character code")
+            elseif runCommand("room_join", (state.roomPrivate and "1:" or "0:") .. state.roomCode) then
+                endText(); state.modal=nil; ui.page="lan"
+            end
+        end
+        if state.editing and key == Key.enter then join(); key=0; if not state.modal then return true end end
+        centeredText(assets, text, tr("输入房间码","Room Code"),240,84,16,INK,176)
+        local items={
+            {y=110,label=state.roomCode~="" and state.roomCode or tr("输入或粘贴","Type or paste"),action=function() beginText("room_code",state.roomCode) end},
+            {label=tr("加入","Join"),action=join},
+            {label=tr("取消","Cancel"),action=M.back}}
+        if state.errorText~="" then centeredText(assets,text,state.errorText,240,131,10,INK_ERR,175) end
+        drawFormItems(items,assets,origin,text,hit,key,clicked,moved)
+        return true
+    end
     if state.editing == "direct" and typed ~= nil then
         if state.address ~= typed then state.errorText = "" end
         state.address = typed
@@ -796,6 +815,9 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
                 openView("more", status)
             end,
         }
+        if n.net_roomcode then
+            rows[#rows+1] = {label=tr("房间码联机","Room Code"), action=function() openView("roomcode", status) end}
+        end
         rows[#rows + 1] = {
             label = tr("返回主菜单", "Back"),
             color = INK_MUTED,
@@ -834,6 +856,21 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
         return keep
     end
 
+    if state.view == "roomcode" then
+        assets.panel(origin,true)
+        centeredText(assets,text,tr("房间码联机","Room Code"),238,56,16,INK,158)
+        local rows={
+            {label=tr("创建房间码","Create invite code"),action=function()
+                if runCommand("room_create",state.roomPrivate and "private" or "auto") then ui.page="lan" end end},
+            {label=tr("输入房间码","Join by code"),action=function()
+                state.modal="room_code";state.modalSel=1;state.roomCode="";state.errorText="";beginText("room_code","") end},
+            {label=state.roomPrivate and tr("仅中继（隐藏 IP）","Relay only (private)") or tr("自动直连／中继","Automatic route"),
+             action=function() state.roomPrivate=not state.roomPrivate end},
+            {label=tr("返回","Back"),action=M.back}}
+        renderActionList(rows,91,24,175,163,145,true,assets,origin,text,hit,key,clicked,moved)
+        centeredText(assets,text,state.roomPrivate and tr("不向对端披露 IP","Hide IP from peers") or tr("向受邀玩家共享 IP","Share IP with invited peers"),238,200,10,INK_MUTED,158)
+        return true
+    end
     if state.view == "friends" then
         assets.panel(origin, false)
         centeredText(

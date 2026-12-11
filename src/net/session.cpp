@@ -132,7 +132,7 @@ struct Session::Impl {
             WSACleanup();
     }
     void setLocalIdentity(const std::string& localId) {
-        identity = route             ? accountIdentity(route->localAccount())
+        identity = route && route->steamIdentity() ? accountIdentity(route->localAccount())
                    : localId.empty() ? newPlayerIdentity()
                                      : localId;
         if (!validPlayerIdentity(identity))
@@ -1212,6 +1212,7 @@ bool Session::join(const std::string& ip, std::uint16_t port, const std::string&
 const std::shared_ptr<DatagramRoute>& Session::route() const {
     return impl->route;
 }
+bool Session::onSteam() const { return impl->route && impl->route->steamIdentity(); }
 std::span<const std::string> Session::accountSeats() const {
     if (!impl->hosting || !impl->route)
         return {};
@@ -1220,7 +1221,7 @@ std::span<const std::string> Session::accountSeats() const {
 PlayerRoster Session::playerRoster() const {
     if (!impl->hosting)
         return {};
-    return {impl->route ? IdentitySource::steamAccount : IdentitySource::localFile,
+    return {onSteam() ? IdentitySource::steamAccount : IdentitySource::localFile,
             {impl->identities.begin(), impl->identities.begin() + impl->playerCount}};
 }
 bool Session::reconnect() {
@@ -1398,12 +1399,14 @@ void Session::poll() {
         return;
     try {
         impl->finishBytes();
+        if (impl->hosting && impl->route && !impl->route->steamIdentity() && impl->route->state()==DatagramRoute::State::closed)
+            throw std::runtime_error(impl->route->connectionError());
         if (impl->route && impl->state == Phase::connecting && !impl->nextHostAddress) {
             constexpr auto platformTimeout = std::chrono::seconds(40);
             auto state = impl->route->state();
             if (state == DatagramRoute::State::closed ||
                 Clock::now() - impl->joinAt >= platformTimeout)
-                throw std::runtime_error("Steam P2P connection unavailable");
+                throw std::runtime_error(impl->route->connectionError());
             if (state == DatagramRoute::State::connecting)
                 return;
             impl->joinAt = Clock::now();
@@ -1656,7 +1659,7 @@ bool Session::start(const Start& settings, const std::optional<PlayerRoster>& sa
     if ((settings.rules.difficulty != 255 && settings.difficulty != settings.rules.difficulty))
         return false;
     if (savedRoster && (settings.snapshot.empty() || !savedRoster->valid(impl->playerCount) ||
-                        savedRoster->source != (impl->route ? IdentitySource::steamAccount
+                        savedRoster->source != (onSteam() ? IdentitySource::steamAccount
                                                             : IdentitySource::localFile) ||
                         savedRoster->players.front() != impl->identities[0]))
         return false;
