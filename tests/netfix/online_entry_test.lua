@@ -165,8 +165,9 @@ local function makeEnv(opts)
         assert(color.isFontColor, "Font requires KColor")
         drawnTexts[#drawnTexts + 1] = { text = str, x = x, y = y, size = size }
     end
-    local function hitFn()
-        return false
+    local function hitFn(x, y, width, height)
+        local m = opts.mouse
+        return m and m.x >= x and m.x < x + width and m.y >= y and m.y < y + height
     end
 
     local mod = assert(loadfile(directory .. "/online_entry.lua"))()
@@ -439,6 +440,23 @@ do
     equal(e.mod.showPing(), false, "HUD preference changes immediately")
     e.draw(nil, Key.down); e.draw(nil, Key.enter); e.draw()
     equal(scans, 1, "modal reuses the settings snapshot")
+end
+
+-- The two footer actions have separate hit regions and are reachable by keyboard.
+do
+    local mouse = {x = 0, y = 0}
+    local e = makeEnv({mouse = mouse})
+    e.draw(nil, Key.down); e.draw(nil, Key.enter); e.draw(nil, Key.enter)
+    e.draw(nil, Key.down); e.draw(nil, Key.right); e.draw(nil, Key.enter)
+    equal(e.mod.getState().modal, nil, "keyboard Cancel closes direct connect without joining")
+    equal(#e.commands, 0, "keyboard Cancel sends no network command")
+    e.draw(nil, Key.enter); mouse.x, mouse.y = 273, 155
+    e.draw(nil, 0, true, true, "127.0.0.1:29506")
+    equal(e.mod.getState().modal, nil, "click on right button cancels")
+    equal(#e.commands, 0, "cancel hit region does not overlap connect")
+    e.draw(nil, Key.enter); mouse.x = 192
+    e.draw(nil, 0, true, true, "127.0.0.1:29506")
+    equal(e.commands[1] and e.commands[1].action, "join", "left button connects")
 end
 
 if failures > 0 then

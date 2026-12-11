@@ -22,7 +22,7 @@ local INK_WARN = KColor(0.56, 0.34, 0.16, 1)
 local INK_ERR = KColor(0.58, 0.17, 0.15, 1)
 local INK_DIM = KColor(0.58, 0.52, 0.48, 0.72)
 
-local LIST_VISIBLE = 5
+local LIST_VISIBLE = 4
 
 local state = {
     loaded = false,
@@ -445,6 +445,35 @@ local function renderActionList(
     end
 end
 
+local function drawFormItems(items, assets, origin, text, hit, key, clicked, moved)
+    local firstButton = #items - 1
+    local sel = state.modalSel
+    if key == Key.up then sel = sel - 1
+    elseif key == Key.down then sel = sel + 1
+    elseif sel >= firstButton and key == Key.left then sel = firstButton
+    elseif sel >= firstButton and key == Key.right then sel = #items end
+    sel = clampSelection(#items, sel)
+    if sel ~= state.modalSel and state.editing then endText() end
+    state.modalSel = sel
+    for i, item in ipairs(items) do
+        local button = i >= firstButton
+        local x = button and (i == firstButton and 184 or 261) or 164
+        local y = button and 150 or item.y
+        local width = button and 65 or 164
+        local over = hit(x - 14, y - 2, width + 10, 18)
+        if (moved or clicked) and over then
+            if state.modalSel ~= i and state.editing then endText() end
+            state.modalSel = i
+        end
+        if state.modalSel == i then assets.pointer(origin, x - 12, y + 4) end
+        text(item.label, x, y, 12, item.color or INK, width)
+        if (clicked and over) or (state.modalSel == i and (key == Key.enter or key == Key.space)) then
+            item.action()
+            return
+        end
+    end
+end
+
 local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, typed, endpoint)
     drawPaperModal(origin)
     if state.editing == "direct" and typed ~= nil then
@@ -491,14 +520,12 @@ local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, t
                 end,
             },
             {
-                y = 147,
                 label = tr("连接", "Connect"),
                 action = function()
                     connectEndpoint(ui, endpoint, state.address)
                 end,
             },
             {
-                y = 163,
                 label = tr("取消", "Cancel"),
                 action = function()
                     M.back()
@@ -521,28 +548,7 @@ local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, t
                 180
             )
         end
-        state.modalSel = clampSelection(#items, state.modalSel)
-        if key == Key.up then
-            state.modalSel = clampSelection(#items, state.modalSel - 1)
-        elseif key == Key.down then
-            state.modalSel = clampSelection(#items, state.modalSel + 1)
-        end
-        for i, item in ipairs(items) do
-            if moved and hit(148, item.y - 2, 184, 16) then
-                state.modalSel = i
-            end
-            if state.modalSel == i then
-                assets.pointer(origin, 152, item.y + 4)
-            end
-            text(item.label, 164, item.y, 12, item.color or INK, 164)
-            if
-                (clicked and hit(148, item.y - 2, 184, 16))
-                or (state.modalSel == i and (key == Key.enter or key == Key.space))
-            then
-                item.action()
-                break
-            end
-        end
+        drawFormItems(items, assets, origin, text, hit, key, clicked, moved)
         return true
     end
 
@@ -559,7 +565,7 @@ local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, t
         )
         local items = {
             {
-                y = 104,
+                y = 102,
                 label = tr("地址：", "Addr: ") .. (state.address ~= "" and state.address or tr(
                     "点此输入",
                     "Click to type"
@@ -570,7 +576,7 @@ local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, t
                 end,
             },
             {
-                y = 123,
+                y = 119,
                 label = tr("备注：", "Name: ")
                     .. (state.serverName ~= "" and state.serverName or tr("可选", "Optional")),
                 color = state.serverName ~= "" and INK or INK_MUTED,
@@ -579,7 +585,6 @@ local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, t
                 end,
             },
             {
-                y = 154,
                 label = tr("保存", "Save"),
                 action = function()
                     local host, port = endpoint.parse(trim(state.address))
@@ -599,7 +604,6 @@ local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, t
                 end,
             },
             {
-                y = 172,
                 label = tr("取消", "Cancel"),
                 action = function()
                     M.back()
@@ -607,30 +611,9 @@ local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, t
             },
         }
         if state.errorText ~= "" then
-            centeredText(assets, text, state.errorText, 240, 140, 10, INK_ERR, 180)
+            centeredText(assets, text, state.errorText, 240, 137, 10, INK_ERR, 180)
         end
-        state.modalSel = clampSelection(#items, state.modalSel)
-        if key == Key.up then
-            state.modalSel = clampSelection(#items, state.modalSel - 1)
-        elseif key == Key.down then
-            state.modalSel = clampSelection(#items, state.modalSel + 1)
-        end
-        for i, item in ipairs(items) do
-            if moved and hit(148, item.y - 2, 184, 16) then
-                state.modalSel = i
-            end
-            if state.modalSel == i then
-                assets.pointer(origin, 152, item.y + 4)
-            end
-            text(item.label, 164, item.y, 12, item.color or INK, 164)
-            if
-                (clicked and hit(148, item.y - 2, 184, 16))
-                or (state.modalSel == i and (key == Key.enter or key == Key.space))
-            then
-                item.action()
-                break
-            end
-        end
+        drawFormItems(items, assets, origin, text, hit, key, clicked, moved)
         return true
     end
 
@@ -710,12 +693,9 @@ local function renderRightList(
     onDelete
 )
     assets.panel(origin + Vector(240, 0), false)
-    centeredText(assets, text, header, 350, 54, 16, INK, 140)
-    local countText = (#rows == 0) and tr("暂无条目", "None yet")
-        or tr("共 " .. #rows .. " 项", #rows .. " total")
-    centeredText(assets, text, countText, 350, 78, 10, INK_MUTED, 140)
-
+    centeredText(assets, text, header, 350, 60, 16, INK, 140)
     if #rows == 0 then
+        centeredText(assets, text, tr("暂无条目", "None yet"), 350, 86, 10, INK_MUTED, 140)
         centeredText(assets, text, emptyTitle, 350, 118, 12, INK_MUTED, 144)
         centeredText(assets, text, emptyHint, 350, 136, 10, INK_MUTED, 144)
         return
@@ -734,7 +714,10 @@ local function renderRightList(
 
     local startIdx = state.scroll + 1
     local endIdx = math.min(#rows, state.scroll + LIST_VISIBLE)
-    local y0, gap = 98, 25
+    local countText = #rows > LIST_VISIBLE and (startIdx .. "–" .. endIdx .. " / " .. #rows)
+        or tr("共 " .. #rows .. " 项", #rows .. " total")
+    centeredText(assets, text, countText, 350, 86, 10, INK_MUTED, 140)
+    local y0, gap = 107, 29
     for i = startIdx, endIdx do
         local row = rows[i]
         local slot = i - startIdx
@@ -748,7 +731,7 @@ local function renderRightList(
         end
         local lineColor = (row.enabled == false) and INK_DIM or INK
         text(row.title, 285, y, 12, lineColor, 134)
-        text(row.subtitle, 285, y + 12, 10, row.subColor or INK_MUTED, 134)
+        text(row.subtitle, 285, y + 15, 10, row.subColor or INK_MUTED, 134)
         local rowClicked = clicked and hit(276, y - 2, 149, gap - 2)
         local rowEnter = active and state.listSel == i and (key == Key.enter or key == Key.space)
         if row.enabled ~= false and (rowClicked or rowEnter) then
@@ -762,21 +745,6 @@ local function renderRightList(
         end
     end
 
-    if #rows > LIST_VISIBLE then
-        centeredText(
-            assets,
-            text,
-            tr(
-                "显示 " .. startIdx .. "-" .. endIdx .. " / " .. #rows,
-                startIdx .. "-" .. endIdx .. " of " .. #rows
-            ),
-            350,
-            224,
-            10,
-            INK_MUTED,
-            180
-        )
-    end
 end
 
 local function renderPage(ui, status, assets, origin, text, hit, key, clicked, moved, typed, endpoint)
@@ -873,13 +841,13 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
             text,
             tr("和好友一起玩", "Play with Friends"),
             110,
-            54,
+            60,
             16,
             INK,
             146
         )
         local routeText, routeColor = M.routingHint(status)
-        centeredText(assets, text, routeText, 110, 78, 10, routeColor, 150)
+        centeredText(assets, text, routeText, 110, 198, 10, routeColor, 150)
 
         local rawRooms = n.net_steam_list and n.net_steam_list() or {}
         local sorted = M.sortRooms(rawRooms)
@@ -940,7 +908,7 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
         }
         renderActionList(
             actions,
-            99,
+            90,
             24,
             49,
             37,
@@ -962,7 +930,7 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
             text,
             tr("左右键切换列表", "Left/Right switch column"),
             110,
-            188,
+            180,
             10,
             INK_MUTED,
             146
@@ -994,17 +962,7 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
 
     if state.view == "servers" then
         assets.panel(origin, false)
-        centeredText(assets, text, tr("常驻服务器", "Servers & IP"), 110, 54, 16, INK, 146)
-        centeredText(
-            assets,
-            text,
-            tr("云端常驻服与公网直连", "Dedicated hosts & direct IP"),
-            110,
-            78,
-            10,
-            INK_MUTED,
-            150
-        )
+        centeredText(assets, text, tr("常驻服务器", "Servers & IP"), 110, 60, 16, INK, 146)
 
         local entries = serverRows()
         local listRows = {}
@@ -1075,7 +1033,7 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
         }
         renderActionList(
             actions,
-            99,
+            90,
             23,
             49,
             37,
