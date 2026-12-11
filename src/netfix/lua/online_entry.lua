@@ -491,14 +491,14 @@ local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, t
                 end,
             },
             {
-                y = 152,
+                y = 147,
                 label = tr("连接", "Connect"),
                 action = function()
                     connectEndpoint(ui, endpoint, state.address)
                 end,
             },
             {
-                y = 170,
+                y = 163,
                 label = tr("取消", "Cancel"),
                 action = function()
                     M.back()
@@ -506,7 +506,7 @@ local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, t
             },
         }
         if state.errorText ~= "" then
-            centeredText(assets, text, state.errorText, 240, 134, 10, INK_ERR, 180)
+            centeredText(assets, text, state.errorText, 240, 130, 10, INK_ERR, 180)
         else
             centeredText(
                 assets,
@@ -515,7 +515,7 @@ local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, t
                         and tr("直接输入地址后按回车", "Type address then press Enter")
                     or tr("选中首行可输入或粘贴地址", "Select line above to edit"),
                 240,
-                134,
+                130,
                 10,
                 INK_MUTED,
                 180
@@ -709,14 +709,15 @@ local function renderRightList(
     onActivate,
     onDelete
 )
-    centeredText(assets, text, header, 350, 58, 16, INK, 190)
+    assets.panel(origin + Vector(240, 0), false)
+    centeredText(assets, text, header, 350, 54, 16, INK, 140)
     local countText = (#rows == 0) and tr("暂无条目", "None yet")
         or tr("共 " .. #rows .. " 项", #rows .. " total")
-    centeredText(assets, text, countText, 350, 74, 10, INK_MUTED, 190)
+    centeredText(assets, text, countText, 350, 78, 10, INK_MUTED, 140)
 
     if #rows == 0 then
-        centeredText(assets, text, emptyTitle, 350, 118, 12, INK_MUTED, 192)
-        centeredText(assets, text, emptyHint, 350, 136, 10, INK_MUTED, 192)
+        centeredText(assets, text, emptyTitle, 350, 118, 12, INK_MUTED, 144)
+        centeredText(assets, text, emptyHint, 350, 136, 10, INK_MUTED, 144)
         return
     end
 
@@ -733,22 +734,22 @@ local function renderRightList(
 
     local startIdx = state.scroll + 1
     local endIdx = math.min(#rows, state.scroll + LIST_VISIBLE)
-    local y0, gap = 92, 26
+    local y0, gap = 98, 25
     for i = startIdx, endIdx do
         local row = rows[i]
         local slot = i - startIdx
         local y = y0 + slot * gap
-        if moved and hit(250, y - 2, 198, gap - 2) then
+        if moved and hit(276, y - 2, 149, gap - 2) then
             state.col = 2
             state.listSel = i
         end
         if active and state.listSel == i then
-            assets.pointer(origin, 248, y + 5)
+            assets.pointer(origin, 274, y + 5)
         end
         local lineColor = (row.enabled == false) and INK_DIM or INK
-        text(row.title, 260, y, 12, lineColor, 186)
-        text(row.subtitle, 260, y + 12, 10, row.subColor or INK_MUTED, 186)
-        local rowClicked = clicked and hit(250, y - 2, 198, gap - 2)
+        text(row.title, 285, y, 12, lineColor, 134)
+        text(row.subtitle, 285, y + 12, 10, row.subColor or INK_MUTED, 134)
+        local rowClicked = clicked and hit(276, y - 2, 149, gap - 2)
         local rowEnter = active and state.listSel == i and (key == Key.enter or key == Key.space)
         if row.enabled ~= false and (rowClicked or rowEnter) then
             onActivate(row)
@@ -785,16 +786,15 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
     local n = native()
 
     if state.modal then
-        assets.panel(origin, state.view == "home" or state.view == "more")
         return renderModal(ui, assets, origin, text, hit, key, clicked, moved, typed, endpoint)
     end
 
     local keep = true
     if state.view == "home" then
         assets.panel(origin, true)
-        centeredText(assets, text, tr("线上联机", "Online Play"), 238, 56, 16, INK, 160)
+        centeredText(assets, text, tr("线上联机", "Online Play"), 238, 53, 16, INK, 160)
         local routeText, routeColor = M.routingHint(status)
-        centeredText(assets, text, routeText, 238, 74, 10, routeColor, 166)
+        centeredText(assets, text, routeText, 238, 78, 10, routeColor, 166)
 
         local rows = {}
         if state.lastAddr then
@@ -837,7 +837,7 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
         }
 
         local gap = #rows >= 5 and 21 or 23
-        local startY = #rows >= 5 and 94 or 98
+        local startY = #rows >= 5 and 98 or 100
         renderActionList(
             rows,
             startY,
@@ -873,13 +873,13 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
             text,
             tr("和好友一起玩", "Play with Friends"),
             110,
-            58,
+            54,
             16,
             INK,
             146
         )
         local routeText, routeColor = M.routingHint(status)
-        centeredText(assets, text, routeText, 110, 74, 10, routeColor, 150)
+        centeredText(assets, text, routeText, 110, 78, 10, routeColor, 150)
 
         local rawRooms = n.net_steam_list and n.net_steam_list() or {}
         local sorted = M.sortRooms(rawRooms)
@@ -940,7 +940,7 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
         }
         renderActionList(
             actions,
-            96,
+            99,
             24,
             49,
             37,
@@ -994,13 +994,13 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
 
     if state.view == "servers" then
         assets.panel(origin, false)
-        centeredText(assets, text, tr("常驻服务器", "Servers & IP"), 110, 58, 16, INK, 146)
+        centeredText(assets, text, tr("常驻服务器", "Servers & IP"), 110, 54, 16, INK, 146)
         centeredText(
             assets,
             text,
             tr("云端常驻服与公网直连", "Dedicated hosts & direct IP"),
             110,
-            74,
+            78,
             10,
             INK_MUTED,
             150
@@ -1075,7 +1075,7 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
         }
         renderActionList(
             actions,
-            96,
+            99,
             23,
             49,
             37,
@@ -1122,9 +1122,9 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
 
     -- state.view == "more"
     assets.panel(origin, true)
-    centeredText(assets, text, tr("更多与设置", "More & Settings"), 238, 56, 16, INK, 160)
+    centeredText(assets, text, tr("更多与设置", "More & Settings"), 238, 53, 16, INK, 160)
     local routeText, routeColor = M.routingHint(status)
-    centeredText(assets, text, routeText, 238, 74, 10, routeColor, 166)
+    centeredText(assets, text, routeText, 238, 78, 10, routeColor, 166)
 
     local mods = state.mods
     local rows = {
@@ -1173,8 +1173,8 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
     }
     renderActionList(
         rows,
-        94,
-        22,
+        99,
+        21,
         175,
         163,
         140,
