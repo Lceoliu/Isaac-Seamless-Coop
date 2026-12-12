@@ -13,6 +13,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CMAKE_GENERATOR: Ninja
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up the offline suite
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ninja-build lua5.3 liblua5.3-dev python3-venv
+          python3 -m venv "$RUNNER_TEMP/checks"
+          "$RUNNER_TEMP/checks/bin/pip" install -r tools/requirements-ci.txt
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/JohnnyMorganz/StyLua/releases/download/v2.0.2/stylua-linux-x86_64.zip -o stylua.zip
+          echo 'ee9f8f9ba7c19079809d017a5d3f265a9575d1313c0fd24562cbabb99ed26f4f  stylua.zip' | sha256sum --check
+          python3 -m zipfile -e stylua.zip checks/bin
+          chmod +x checks/bin/stylua
+          echo "$RUNNER_TEMP/checks/bin" >> "$GITHUB_PATH"
+      - name: Run full offline acceptance
+        run: python tools/test.py --profile full --jobs 4 --build-dir "$RUNNER_TEMP/core" --report-dir "$RUNNER_TEMP/results"
+
   build:
     runs-on: windows-2022
     timeout-minutes: 40
@@ -70,7 +94,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build
+    needs: [offline, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -82,7 +82,10 @@ return function(fields)
                     local occupied = false
                     if at.index < 0 then
                         for _, position in pairs(locations) do
-                            if position.index == at.index and position.dimension == at.dimension then
+                            if
+                                position.index == at.index
+                                and position.dimension == at.dimension
+                            then
                                 occupied = true
                                 break
                             end
@@ -103,8 +106,12 @@ return function(fields)
                     end)
                     for _, entry in ipairs(rooms) do
                         local at = entry.at
-                        addRoom(entry.d, at.index, at.dimension,
-                            view and (view.index ~= at.index or view.dimension ~= at.dimension))
+                        addRoom(
+                            entry.d,
+                            at.index,
+                            at.dimension,
+                            view and (view.index ~= at.index or view.dimension ~= at.dimension)
+                        )
                     end
                     return map
                 end
@@ -171,7 +178,8 @@ return function(fields)
             local actors = {}
             local view = assert(locations[tostring(slot)])
             local syncOpt = rawget(_G, "_NetfixModeSync")
-            local modeOptimized = syncOpt and syncOpt.isEffective(native, slot)
+            local modeOptimized = syncOpt
+                and syncOpt.isEffective(native, slot)
                 and syncOpt.isModeEnabled(native, shared and shared.challenge)
             local omitChargeBars = layered and modeOptimized
             local localVisuals = omitChargeBars and compactVisuals or captureVisuals
@@ -218,7 +226,11 @@ return function(fields)
                         for _, s in
                             ipairs(
                                 assert(
-                                    native.actor_sprites(index, p:GetSprite(), omitChargeBars == true),
+                                    native.actor_sprites(
+                                        index,
+                                        p:GetSprite(),
+                                        omitChargeBars == true
+                                    ),
                                     "Native actor visual layout mismatch"
                                 )
                             )
@@ -313,7 +325,9 @@ return function(fields)
             end
             value.tick, value.actors, value.slot, value.room = tick, actors, slot, room
 
-            local requests = layered and syncOpt and syncOpt.mapRequests
+            local requests = layered
+                and syncOpt
+                and syncOpt.mapRequests
                 and syncOpt.mapRequests(native, shared.challenge, slot, view, modeOptimized)
             value.map = readMap(level, requests, modeOptimized and view)
             if deps.projectMap then
@@ -322,8 +336,18 @@ return function(fields)
             -- netfix-seam:begin S203 tft_net_opt: prune map and slim off-room actors per peer in autochess
             local _, fastShared
             if syncOpt and syncOpt.projectView then
-                _, fastShared = syncOpt.projectView(value, shared, slot, view, locations, fields, native,
-                    nil, layered and slimmedActors or nil, modeOptimized)
+                _, fastShared = syncOpt.projectView(
+                    value,
+                    shared,
+                    slot,
+                    view,
+                    locations,
+                    fields,
+                    native,
+                    nil,
+                    layered and slimmedActors or nil,
+                    modeOptimized
+                )
             end
             -- netfix-seam:end S203
             value.sound = deps.audio.capture(slot, view)
@@ -331,10 +355,13 @@ return function(fields)
             value.items = deps.items.capture(slot)
             value.combat = native.combat_events and assert(native.combat_events(slot)) or nil
             if layered then
-                local realtime, stable, detail =
-                    deps.layers.split(
-                        value, captureEncoded, projectedRooms, detailBudget, fastShared and layerActors
-                    )
+                local realtime, stable, detail = deps.layers.split(
+                    value,
+                    captureEncoded,
+                    projectedRooms,
+                    detailBudget,
+                    fastShared and layerActors
+                )
                 if deps.combatVisuals then
                     realtime.room[fields.room.entities] = deps.combatVisuals.project(
                         realtime.room[fields.room.entities],

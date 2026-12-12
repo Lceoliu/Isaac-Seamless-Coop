@@ -184,7 +184,9 @@ return function(fields, project, expand)
         local realtime, sharedValues, actors, room = copy(view), {}, {}, {}
         for index, name in ipairs(shared) do
             sharedValues[index], realtime[name] = view[name], false
-            if actorLayers then share(memo, view[name]) end
+            if actorLayers then
+                share(memo, view[name])
+            end
         end
         if memo then
             share(memo, view.modStates)

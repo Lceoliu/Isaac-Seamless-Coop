@@ -386,7 +386,8 @@ def remove_empty_directories(paths):
         except OSError as error:
             if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
                 print(
-                    f"Seamless Coop: Could not remove empty directory {path}: {error}", file=sys.stderr
+                    f"Seamless Coop: Could not remove empty directory {path}: {error}",
+                    file=sys.stderr,
                 )
 
 

@@ -527,15 +527,13 @@ _G.KColor = function(...)
 end
 _G.Options = { Language = "zh" }
 _IsaacLan.netfix.product = true
-_IsaacLan.netfix.product_name, _IsaacLan.netfix.product_name_zh =
-    "Seamless Coop", "Seamless Coop"
+_IsaacLan.netfix.product_name, _IsaacLan.netfix.product_name_zh = "Seamless Coop", "Seamless Coop"
 _IsaacLan.netfix.version = "1.0.0+coop.28"
 _IsaacLan.netfix.display_version = "v1.0.0"
 local product = assert(loadfile(directory .. "/product.lua"))()
 expect(
     product.line(true, "Seamless Coop", "Seamless Coop", "v") == "Seamless Coop v"
-        and product.line(false, "Seamless Coop", "Seamless Coop", "v")
-            == "Seamless Coop v",
+        and product.line(false, "Seamless Coop", "Seamless Coop", "v") == "Seamless Coop v",
     "product line by language"
 )
 local drawn = {}

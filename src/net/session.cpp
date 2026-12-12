@@ -133,8 +133,8 @@ struct Session::Impl {
     }
     void setLocalIdentity(const std::string& localId) {
         identity = route && route->steamIdentity() ? accountIdentity(route->localAccount())
-                   : localId.empty() ? newPlayerIdentity()
-                                     : localId;
+                   : localId.empty()               ? newPlayerIdentity()
+                                                   : localId;
         if (!validPlayerIdentity(identity))
             throw std::runtime_error("Invalid player identity");
     }
@@ -1212,7 +1212,9 @@ bool Session::join(const std::string& ip, std::uint16_t port, const std::string&
 const std::shared_ptr<DatagramRoute>& Session::route() const {
     return impl->route;
 }
-bool Session::onSteam() const { return impl->route && impl->route->steamIdentity(); }
+bool Session::onSteam() const {
+    return impl->route && impl->route->steamIdentity();
+}
 std::span<const std::string> Session::accountSeats() const {
     if (!impl->hosting || !impl->route)
         return {};
@@ -1399,7 +1401,8 @@ void Session::poll() {
         return;
     try {
         impl->finishBytes();
-        if (impl->hosting && impl->route && !impl->route->steamIdentity() && impl->route->state()==DatagramRoute::State::closed)
+        if (impl->hosting && impl->route && !impl->route->steamIdentity() &&
+            impl->route->state() == DatagramRoute::State::closed)
             throw std::runtime_error(impl->route->connectionError());
         if (impl->route && impl->state == Phase::connecting && !impl->nextHostAddress) {
             constexpr auto platformTimeout = std::chrono::seconds(40);
@@ -1660,7 +1663,7 @@ bool Session::start(const Start& settings, const std::optional<PlayerRoster>& sa
         return false;
     if (savedRoster && (settings.snapshot.empty() || !savedRoster->valid(impl->playerCount) ||
                         savedRoster->source != (onSteam() ? IdentitySource::steamAccount
-                                                            : IdentitySource::localFile) ||
+                                                          : IdentitySource::localFile) ||
                         savedRoster->players.front() != impl->identities[0]))
         return false;
     for (unsigned i = 0; i < impl->playerCount; ++i) {
@@ -1931,9 +1934,9 @@ std::optional<Frame> Session::take() {
     // A host exit must be consumable while a guest is still loading.
     // The runtime already has its native roster when localReady is true.
     if (!impl->initialStarted && impl->commands[0] != Command::saveExit) {
-            for (unsigned i = 1; i < impl->playerCount; ++i)
-                if ((impl->activeMask & (1u << i)) && impl->peers[i] && !impl->peers[i]->ready)
-                    return {};
+        for (unsigned i = 1; i < impl->playerCount; ++i)
+            if ((impl->activeMask & (1u << i)) && impl->peers[i] && !impl->peers[i]->ready)
+                return {};
         impl->initialStarted = true;
         for (auto& p : impl->peers)
             if (p && p->ready)

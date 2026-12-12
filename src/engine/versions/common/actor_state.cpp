@@ -224,12 +224,12 @@ bool bind(lua_State* L, HMODULE module, Address base, const Callbacks& callbacks
     if (!base || !callbacks.roster ||
         !lua.load(module, {isaac::lua::Symbol::getTop, isaac::lua::Symbol::checkInteger,
                            isaac::lua::Symbol::toUserdata, isaac::lua::Symbol::rawLength,
-                           isaac::lua::Symbol::toBoolean,
-                           isaac::lua::Symbol::newUserdata, isaac::lua::Symbol::getMetatable,
-                           isaac::lua::Symbol::setMetatable, isaac::lua::Symbol::createTable,
-                           isaac::lua::Symbol::rawSetI, isaac::lua::Symbol::checkString,
-                           isaac::lua::Symbol::pushLString, isaac::lua::Symbol::pushBoolean,
-                           isaac::lua::Symbol::pushClosure, isaac::lua::Symbol::setField}))
+                           isaac::lua::Symbol::toBoolean, isaac::lua::Symbol::newUserdata,
+                           isaac::lua::Symbol::getMetatable, isaac::lua::Symbol::setMetatable,
+                           isaac::lua::Symbol::createTable, isaac::lua::Symbol::rawSetI,
+                           isaac::lua::Symbol::checkString, isaac::lua::Symbol::pushLString,
+                           isaac::lua::Symbol::pushBoolean, isaac::lua::Symbol::pushClosure,
+                           isaac::lua::Symbol::setField}))
         return false;
     image = base;
     context = callbacks;

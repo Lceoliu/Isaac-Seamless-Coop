@@ -75,7 +75,7 @@ def required_notice(license_text):
 def notice(names, upstream, ours, license_text):
     return "\n".join(
         [
-            names['name'],
+            names["name"],
             f"Version {upstream}",
             "",
             "A modified version of Isaac LAN (https://github.com/BMingSY/isaac-lan), not made or",
@@ -123,18 +123,34 @@ def build(build_directories, output):
     with tempfile.TemporaryDirectory(dir=output) as temporary:
         staging = Path(temporary)
         payload = build_bundle(build_directories, staging / name, strip_binaries=True)
-        payload["release"] = {"product": names["package"], "version": upstream, "revision": int(ours)}
-        payload["previous"] = json.loads((CLIENT / "package/previous-release.json").read_text(encoding="utf-8"))
-        (staging / name / "payload.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        payload["release"] = {
+            "product": names["package"],
+            "version": upstream,
+            "revision": int(ours),
+        }
+        payload["previous"] = json.loads(
+            (CLIENT / "package/previous-release.json").read_text(encoding="utf-8")
+        )
+        (staging / name / "payload.json").write_text(
+            json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+        )
         # Source-relative links do not resolve inside an extracted binary distribution.
         source_url = f"https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/v{upstream}/"
         for doc, folder in (("README.md", ""), ("README.en.md", "docs/i18n")):
             filename = staging / name / doc
+
             def repository_link(match):
                 target = (CLIENT / folder / match[1]).resolve().relative_to(CLIENT).as_posix()
                 return f"]({source_url}{target})"
-            filename.write_text(re.sub(r"\]\((?!https?://|#)([^)]+)\)", repository_link,
-                                       filename.read_text(encoding="utf-8")), encoding="utf-8")
+
+            filename.write_text(
+                re.sub(
+                    r"\]\((?!https?://|#)([^)]+)\)",
+                    repository_link,
+                    filename.read_text(encoding="utf-8"),
+                ),
+                encoding="utf-8",
+            )
         license_text = (staging / name / "LICENSE").read_text(encoding="utf-8")
         (staging / name / "NOTICE-Seamless-Coop.txt").write_text(
             notice(names, upstream, ours, license_text), encoding="utf-8"

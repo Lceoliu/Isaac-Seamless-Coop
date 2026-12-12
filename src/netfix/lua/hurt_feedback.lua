@@ -126,7 +126,8 @@ function F.start(id, slot, me, now, duration)
         trace("hurt_local", slot, id, 3, cause, cooldown, 0, 0)
         return false
     end
-    episode = { duration = duration, id = id, ids = { [id] = "pending" }, slot = slot, at = now, n = 0 }
+    episode =
+        { duration = duration, id = id, ids = { [id] = "pending" }, slot = slot, at = now, n = 0 }
     count("start")
     trace("hurt_local", slot, id, 1, 0, cooldown, 0, 0)
     SFXManager():Play(HURT_SOUND, 1.0, 0, false, 1.0, 0)

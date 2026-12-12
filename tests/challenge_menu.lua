@@ -1461,7 +1461,9 @@ do
             compatibilityError = { reason = "version", localVersion = "1.2", remoteVersion = "2.3" },
         }
         draw()
-        assert(labels["Cannot join: Seamless Coop versions differ"] and labels["Host: 2.3 / You: 1.2"])
+        assert(
+            labels["Cannot join: Seamless Coop versions differ"] and labels["Host: 2.3 / You: 1.2"]
+        )
     else
         assert(labels["局域网联机"] and labels["创建房间"] and not labels["Create Room"])
     end

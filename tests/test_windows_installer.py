@@ -246,7 +246,10 @@ function Move-Item {
         # Older receipts don't carry a product revision. Only exact payloads can be identified.
         index_path = root / "payload.json"
         index = json.loads(index_path.read_text())
-        index.update(files=record["files"], release={"product": "Isaac-Seamless-Coop", "version": "0.13.1", "revision": 28})
+        index.update(
+            files=record["files"],
+            release={"product": "Isaac-Seamless-Coop", "version": "0.13.1", "revision": 28},
+        )
         index_path.write_text(json.dumps(index))
         status = json.loads(self.run_installer("Status"))
         self.assertEqual((status["state"], status["installedRelease"]["revision"]), ("current", 28))

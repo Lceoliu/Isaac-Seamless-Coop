@@ -23,4 +23,35 @@ powershell -ExecutionPolicy Bypass -File tools/build_windows_release.ps1
 
 在 `dist/` 得到双后端 ZIP 和单文件安装器。重复同一版本出包时用 `-OutDir` 指定新目录。依赖源码随库提供，不需要 TFT 工作区或开发者的游戏文件。源码分层见 [架构](docs/layers-and-compatibility.md)；平台开关与 WAN / 专用服扩展见 [平台扩展说明](netfix/README.md)；完整技术文档见 [文档索引](docs/README.md)；发行基线和第三方来源见 [PROVENANCE](PROVENANCE.md)。
 
+<details>
+<summary>默认配置</summary>
+
+首次启动后，可编辑 `isaac-lan/config.ini`。修改后重启游戏生效。
+
+```ini
+[network]
+input_hz = 60
+
+[players]
+others_opacity = 100
+movement_prediction = true
+
+[logging]
+level = INFO
+
+[diagnostics]
+performance = false
+sample_interval_ms = 1000
+
+[chat]
+toggle_key = 192
+background_opacity = 70
+background_image =
+background_color = 231B18
+border_color = 79604C
+text_color = E8DFCB
+```
+
+</details>
+
 [贡献指南](CONTRIBUTING.md) · [使用许可](LICENSE)。禁止售卖本 Mod 或其修改版。

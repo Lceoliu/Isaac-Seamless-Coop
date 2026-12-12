@@ -483,9 +483,10 @@ void Rooms::finishCall() {
             if (compatible(id) && field(id, openKey) == "1") {
                 auto members = parseId(field(id, membersKey));
                 if (members && members < maxPlayers)
-                    listings.push_back({id, displayName(field(id, nameKey)),
-                                        static_cast<int>(members), std::nullopt, field(id, "il_mode"),
-                                        api.hasFriend && api.hasFriend(api.friends, api.owner(api.match, id), 4)});
+                    listings.push_back(
+                        {id, displayName(field(id, nameKey)), static_cast<int>(members),
+                         std::nullopt, field(id, "il_mode"),
+                         api.hasFriend && api.hasFriend(api.friends, api.owner(api.match, id), 4)});
             }
         }
         event("listed returned=" + std::to_string(count) +

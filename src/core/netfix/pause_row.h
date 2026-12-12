@@ -106,7 +106,7 @@ inline unsigned drain(State& state) {
 // Set by src/netfix/pause/pause_row_repentance_plus.cpp when it registers native.netfix.pause_row;
 // null elsewhere (other backends, the engine's offline tests): the menu's input is untouched.
 inline bool (*inputHook)(std::uintptr_t image, int action, bool pressed, bool triggered) = nullptr;
-// From the pause menu's input query (engine/versions/common/input.cpp, seam S140), for every
+// From the pause menu's input query (input.cpp, seam S140), for every
 // value / pressed / triggered query the menu makes while it reads local input: true = swallow it.
 inline bool take(std::uintptr_t image, int action, bool pressed, bool triggered) {
     return inputHook && inputHook(image, action, pressed, triggered);

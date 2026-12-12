@@ -148,7 +148,8 @@ return function(fields)
             end
             local key = location.dimension .. ":" .. location.index
             if not rooms[key] then
-                rooms[key] = collect(slot, previousGrids[key], modeOptimized and native.room_grid_indices)
+                rooms[key] =
+                    collect(slot, previousGrids[key], modeOptimized and native.room_grid_indices)
                 currentGrids[key] = rooms[key].room[Room.grids]
                 previousGrids[key] = nil
             end

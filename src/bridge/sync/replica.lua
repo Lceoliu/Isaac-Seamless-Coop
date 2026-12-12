@@ -92,7 +92,9 @@ return function(fields)
             -- Register every generated descriptor before room transfer or map caching.
             -- Offscreen red rooms must also have a valid native list/cell index.
             local syncOpt = rawget(_G, "_NetfixModeSync")
-            local scoped = syncOpt and syncOpt.skipWorldRetain and syncOpt.skipWorldRetain(native, value)
+            local scoped = syncOpt
+                and syncOpt.skipWorldRetain
+                and syncOpt.skipWorldRetain(native, value)
             local layout = scoped and native.room_layout_cached or native.room_layout
             for _, d in ipairs(value.map) do
                 assert(layout(d[Map.layout]))

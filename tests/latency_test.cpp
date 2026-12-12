@@ -83,5 +83,8 @@ void comparison() {
 }
 } // namespace
 int main(int argc, char** argv) {
-    return runTests(argc, argv, {{"acknowledgements", acknowledgements}, {"freshness", freshness}, {"comparison", comparison}});
+    return runTests(argc, argv,
+                    {{"acknowledgements", acknowledgements},
+                     {"freshness", freshness},
+                     {"comparison", comparison}});
 }

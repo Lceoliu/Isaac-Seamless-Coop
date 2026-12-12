@@ -77,8 +77,8 @@ void __attribute__((fastcall)) renderLocalRoom(void* game, void*) {
         return;
     }
     const bool measure = diagnostics::enabled();
-    const auto began = measure ? std::chrono::steady_clock::now()
-                               : std::chrono::steady_clock::time_point{};
+    const auto began =
+        measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     input::ViewScope inputView(runtime::localViewSlot());
     runtime::present();
     frontend::prepareView();

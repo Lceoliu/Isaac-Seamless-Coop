@@ -550,8 +550,9 @@ void publishState() {
     }
     session->poll();
     if (measure && published)
-        diagnostics::sample("publish.batch", std::chrono::duration<double, std::milli>(
-                                                  InputClock::now() - batchStart).count());
+        diagnostics::sample(
+            "publish.batch",
+            std::chrono::duration<double, std::milli>(InputClock::now() - batchStart).count());
 }
 bool captureNextInput(bool simulationStep = false) {
     pollRestart();
@@ -985,7 +986,8 @@ void newSession(const char* fingerprint) {
 }
 bool reconnectGuest();
 bool disconnectedSteamGuestAtMenu() {
-    return session && session->onSteam() && !session->isHost() && !view.gated && !launch.requested &&
+    return session && session->onSteam() && !session->isHost() && !view.gated &&
+           !launch.requested &&
            (session->phase() == lan::Phase::failed || session->phase() == lan::Phase::closed);
 }
 bool lostSteamGuestAtMenu() {
@@ -1090,9 +1092,11 @@ int comparePathLatency(lua_State* L) {
         lua.createTable(L, 0, 5);
         lua.pushString(L, record.endpoint.c_str());
         lua.setField(L, -2, "endpoint");
-        for (const auto& [key, value] : std::array<std::pair<const char*, int>, 4>{{
-                 {"samples", record.stats.samples}, {"minMs", record.stats.minimum},
-                 {"p50Ms", record.stats.p50}, {"p95Ms", record.stats.p95}}}) {
+        for (const auto& [key, value] :
+             std::array<std::pair<const char*, int>, 4>{{{"samples", record.stats.samples},
+                                                         {"minMs", record.stats.minimum},
+                                                         {"p50Ms", record.stats.p50},
+                                                         {"p95Ms", record.stats.p95}}}) {
             lua.pushInteger(L, value);
             lua.setField(L, -2, key);
         }
@@ -1132,24 +1136,33 @@ int roomOpen(lua_State* L) {
     const bool privacy = lua.checkInteger(L, 2) != 0;
     const char* fingerprint = lua.checkString(L, 3, nullptr);
     const char* mods = lua.checkString(L, 4, nullptr);
-    if (session || !retryArchive()) { lua.pushBoolean(L, false); return 1; }
+    if (session || !retryArchive()) {
+        lua.pushBoolean(L, false);
+        return 1;
+    }
     newSession(fingerprint);
     try {
         auto r = lan::openRoomCode(code, privacy);
         roomCarrier = r;
         const auto id = localPlayerId(archivePath().parent_path() / L"player-id.txt");
-        const bool ok = code.empty()
-            ? session->host(0, sessionFingerprint, mods, personalAccess(), r, id)
-            : session->join({}, 0, sessionFingerprint, id, mods, personalAccess(), r);
+        const bool ok =
+            code.empty() ? session->host(0, sessionFingerprint, mods, personalAccess(), r, id)
+                         : session->join({}, 0, sessionFingerprint, id, mods, personalAccess(), r);
         lua.pushBoolean(L, ok);
-    } catch (const std::exception& e) { fail(e.what()); lua.pushBoolean(L,false); }
+    } catch (const std::exception& e) {
+        fail(e.what());
+        lua.pushBoolean(L, false);
+    }
     return 1;
 }
 int roomInfo(lua_State* L) {
-    auto r=roomCarrier.lock(); lua.pushString(L,r?r->label().c_str():"");
-    lua.pushString(L,r?r->measurements().c_str():"{}");
-    const auto stats=session?session->routeLatency():lan::RouteLatencyWindow::Stats{};
-    lua.pushInteger(L,stats.samples);lua.pushInteger(L,stats.p50);lua.pushInteger(L,stats.p95);
+    auto r = roomCarrier.lock();
+    lua.pushString(L, r ? r->label().c_str() : "");
+    lua.pushString(L, r ? r->measurements().c_str() : "{}");
+    const auto stats = session ? session->routeLatency() : lan::RouteLatencyWindow::Stats{};
+    lua.pushInteger(L, stats.samples);
+    lua.pushInteger(L, stats.p50);
+    lua.pushInteger(L, stats.p95);
     return 5;
 }
 int menuPlayerName(lua_State* L) {
@@ -1172,9 +1185,9 @@ int copyRoomCode(lua_State* L) {
     return 1;
 }
 int roomLabDrop(lua_State* L) {
-    auto r=roomCarrier.lock();
-    if(r && std::filesystem::is_regular_file(archivePath().parent_path() / L"roomcode-lab.test"))
-        r->dropDirectForLab(lua.checkInteger(L,1),lua.checkInteger(L,2)!=0);
+    auto r = roomCarrier.lock();
+    if (r && std::filesystem::is_regular_file(archivePath().parent_path() / L"roomcode-lab.test"))
+        r->dropDirectForLab(lua.checkInteger(L, 1), lua.checkInteger(L, 2) != 0);
     return 0;
 }
 int host(lua_State* L) {
@@ -1373,7 +1386,9 @@ int poll(lua_State* L) {
     }
     lua.pushBoolean(L, !session && steamRooms.canRejoin());
     lua.setField(L, -2, "steamCanRejoin");
-    lua.pushString(L, session && session->route() && !session->onSteam() ? "roomcode" : lobbyMenu() == frontend::LobbyMenu::steam ? "steam" : "udp");
+    lua.pushString(L, session && session->route() && !session->onSteam() ? "roomcode"
+                      : lobbyMenu() == frontend::LobbyMenu::steam        ? "steam"
+                                                                         : "udp");
     lua.setField(L, -2, "transport");
     integer("tick", nextTick);
     integer("verified", session && session->verifiedTick() ? *session->verifiedTick() : -1ll);
@@ -2415,8 +2430,7 @@ bool ending() {
     return view.playingEnding;
 }
 bool steadyDedicatedHostScene() {
-    return view.gated && session && session->isHost() &&
-           session->phase() == lan::Phase::running &&
+    return view.gated && session && session->isHost() && session->phase() == lan::Phase::running &&
            !restartState.exiting && !view.playingEnding && !view.playingCinematic &&
            backend::pause() == 0 && rooms::stateReady();
 }

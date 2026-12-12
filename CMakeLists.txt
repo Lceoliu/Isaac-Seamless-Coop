@@ -88,7 +88,8 @@ if(BUILD_TESTING)
     add_executable(isaac_lan_extension_update_test tests/extension_update_test.cpp
                                                    src/runtime/extension_update.cpp)
     # Avoid Windows installer detection (error 740) for an unprivileged test binary.
-    set_target_properties(isaac_lan_extension_update_test PROPERTIES OUTPUT_NAME isaac_lan_extension_manifest_fixture)
+    set_target_properties(isaac_lan_extension_update_test
+                          PROPERTIES OUTPUT_NAME isaac_lan_extension_manifest_fixture)
     target_include_directories(isaac_lan_extension_update_test PRIVATE src)
     if(MINGW)
         target_link_options(isaac_lan_extension_update_test PRIVATE -static-libgcc
@@ -676,15 +677,20 @@ target_include_directories(isaac_lan_net SYSTEM PRIVATE vendor/steamnet)
 target_compile_definitions(isaac_lan_net PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 # In-process Go room-code carrier; the installed game never requires a Go toolchain.
 find_program(SC_GO_EXECUTABLE NAMES go REQUIRED)
-file(GLOB_RECURSE SC_GO_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/roomcode/*.go" "${CMAKE_SOURCE_DIR}/roomcode/*.pem")
+file(GLOB_RECURSE SC_GO_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/roomcode/*.go"
+     "${CMAKE_SOURCE_DIR}/roomcode/*.pem")
 set(SC_GO_ARCHIVE "${CMAKE_BINARY_DIR}/sc-roomcode.a")
-add_custom_command(OUTPUT "${SC_GO_ARCHIVE}"
-    COMMAND "${CMAKE_COMMAND}" -E env GOOS=windows GOARCH=386 CGO_ENABLED=1 "CC=${CMAKE_C_COMPILER}" "${SC_GO_EXECUTABLE}" build -buildmode=c-archive -o "${SC_GO_ARCHIVE}" ./cmd/carrier
+add_custom_command(
+    OUTPUT "${SC_GO_ARCHIVE}"
+    COMMAND "${CMAKE_COMMAND}" -E env GOOS=windows GOARCH=386 CGO_ENABLED=1 "CC=${CMAKE_C_COMPILER}"
+            "${SC_GO_EXECUTABLE}" build -buildmode=c-archive -o "${SC_GO_ARCHIVE}" ./cmd/carrier
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/roomcode"
-    DEPENDS ${SC_GO_SOURCES} "${CMAKE_SOURCE_DIR}/roomcode/go.mod" VERBATIM)
+    DEPENDS ${SC_GO_SOURCES} "${CMAKE_SOURCE_DIR}/roomcode/go.mod"
+    VERBATIM)
 add_custom_target(sc_roomcode_archive DEPENDS "${SC_GO_ARCHIVE}")
 add_dependencies(isaac_lan_net sc_roomcode_archive)
-target_link_libraries(isaac_lan_net PUBLIC "${SC_GO_ARCHIVE}" ntdll crypt32 userenv secur32 advapi32)
+target_link_libraries(isaac_lan_net PUBLIC "${SC_GO_ARCHIVE}" ntdll crypt32 userenv secur32
+                                           advapi32)
 target_link_libraries(isaac_lan_net PUBLIC ws2_32 shell32 bcrypt isaac_lan_deflate isaac_lan_zstd
                                            isaac_lan_enet)
 if(BUILD_TESTING)

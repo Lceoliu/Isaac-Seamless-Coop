@@ -26,9 +26,9 @@ void insertText(std::string value) {
         for (unsigned char c : value) {
             const bool digit = c >= '0' && c <= '9';
             const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-            if (*field == TextField::label ? c >= 32 && c != 127
+            if (*field == TextField::label     ? c >= 32 && c != 127
                 : *field == TextField::address ? lan::hostAddressCharacter(c)
-                                             : digit || (*field == TextField::seed && letter))
+                                               : digit || (*field == TextField::seed && letter))
                 filtered += *field == TextField::seed && c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c;
         }
         if (filtered.empty() && !value.empty())
@@ -330,7 +330,8 @@ std::optional<LRESULT> event(HWND hwnd, UINT message, WPARAM key, LPARAM data) {
         message == WM_KEYDOWN || (message == WM_SYSKEYDOWN && !(data & (1ll << 29)));
     const auto virtualKey = keyDown && key == VK_PROCESSKEY ? ImmGetVirtualKey(hwnd) : key;
     if (menuEscapeArmed && !opened && !field && !wheel && keyDown && virtualKey == VK_ESCAPE) {
-        if (!(data & (1ll << 30))) menuEscapePressed = true;
+        if (!(data & (1ll << 30)))
+            menuEscapePressed = true;
         consumedKeys[VK_ESCAPE] = true;
         return 0;
     }
@@ -482,7 +483,7 @@ void beginField(TextField kind, std::string_view value) {
     fieldResult = 0;
     fieldEditor.reset();
     fieldEditor.characterLimit = kind == TextField::address ? lan::maxHostAddressLength
-                                 : kind == TextField::label   ? 48
+                                 : kind == TextField::label ? 48
                                  : kind == TextField::port  ? 5
                                                             : 8;
     insertText(std::string(value));

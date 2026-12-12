@@ -53,11 +53,14 @@ int main() {
     appliedOffsets.fill(-1);
     unsigned appliedCount = 0;
     constexpr std::array<unsigned, 2> appliedCells{84, 85};
-    require(!isaac::rooms::mapRoomRegistered(appliedOffsets, appliedCount, 0, 2, appliedCells), "Cold room cache hit");
+    require(!isaac::rooms::mapRoomRegistered(appliedOffsets, appliedCount, 0, 2, appliedCells),
+            "Cold room cache hit");
     isaac::rooms::registerMapRoom(appliedOffsets, appliedCount, 0, 84, 2, appliedCells);
-    require(isaac::rooms::mapRoomRegistered(appliedOffsets, appliedCount, 0, 2, appliedCells), "Warm room cache miss");
+    require(isaac::rooms::mapRoomRegistered(appliedOffsets, appliedCount, 0, 2, appliedCells),
+            "Warm room cache miss");
     appliedOffsets[85] = -1;
-    require(!isaac::rooms::mapRoomRegistered(appliedOffsets, appliedCount, 0, 2, appliedCells), "Changed floor cell stayed cached");
+    require(!isaac::rooms::mapRoomRegistered(appliedOffsets, appliedCount, 0, 2, appliedCells),
+            "Changed floor cell stayed cached");
     require(value.update(first), "First layout not decoded");
     const auto pointer = value.config.data();
     const auto cells = value.cells.data();

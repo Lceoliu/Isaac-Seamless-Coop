@@ -44,6 +44,8 @@ def validate_labs(values, output=None, *, count=2):
 
 
 def windows(path):
+    if os.name == "nt":
+        return str(Path(path).resolve())
     return subprocess.check_output(["wslpath", "-w", str(path)], text=True).strip()
 
 
@@ -64,8 +66,8 @@ def idle(labs, *, exclusive=False):
         paths = [paths]
     if exclusive and paths:
         raise RuntimeError("Performance measurement requires no other running Isaac games")
-    if {windows(lab / "game/isaac-ng.exe").casefold() for lab in labs} & {
-        path.casefold() for path in paths
+    if {windows(lab / "game/isaac-ng.exe").replace("/", "\\").casefold() for lab in labs} & {
+        path.replace("/", "\\").casefold() for path in paths
     }:
         raise RuntimeError("The selected isolated lab already has a running game")
 

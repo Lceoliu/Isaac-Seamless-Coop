@@ -123,7 +123,9 @@ return function(deps)
         end
         -- netfix-seam:begin S114 autochess: the duel mode settles PvP damage (netfix/autochess/duel)
         if deps.duel then
-            if deps.duel.isFeedback and deps.duel.isFeedback(victim.slot, flags) then return end
+            if deps.duel.isFeedback and deps.duel.isFeedback(victim.slot, flags) then
+                return
+            end
             local taken =
                 deps.duel.damage(victim, attacker, amount, flags, source.Entity, itemSource ~= nil)
             if taken ~= nil then

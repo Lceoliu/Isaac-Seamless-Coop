@@ -154,11 +154,9 @@ bool shouldSkipSwap(bool runningSession) {
 }
 
 bool shouldSkipScene(bool stableTftHost) {
-    static host_perf::HeadlessRenderPacer scene(
-        host_perf::HeadlessRenderPacer::sceneSkip(std::getenv("NETFIX_HEADLESS_AUTHORITY_ONLY"),
-                                                  std::getenv("NETFIX_HEADLESS_SCENE_SKIP")));
-    return capturePolicyReady &&
-           scene.shouldSkipSwap(stableTftHost, labCaptureActive);
+    static host_perf::HeadlessRenderPacer scene(host_perf::HeadlessRenderPacer::sceneSkip(
+        std::getenv("NETFIX_HEADLESS_AUTHORITY_ONLY"), std::getenv("NETFIX_HEADLESS_SCENE_SKIP")));
+    return capturePolicyReady && scene.shouldSkipSwap(stableTftHost, labCaptureActive);
 }
 
 } // namespace isaac::netfix::headless_gl

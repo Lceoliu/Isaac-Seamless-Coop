@@ -94,7 +94,11 @@ return function(fields)
                     if type(data) == "table" then
                         rawset(data, "__isaac_lan_replica", v[Entity.id])
                         if v[Entity.type] == types.ENTITY_TEAR then
-                            rawset(data, "__isaac_lan_plain_tear", v[Entity.combat] == fields.combat.projectile)
+                            rawset(
+                                data,
+                                "__isaac_lan_plain_tear",
+                                v[Entity.combat] == fields.combat.projectile
+                            )
                         end
                     end
                     env.apply(e, v, registered)

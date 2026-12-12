@@ -1,6 +1,6 @@
 # 开发与测试
 
-BUG 修复、需求新增和日常重构按影响范围执行离线回归与必要的局部实机验证。小版本发版只做基本验收与全路线验收，大版本额外覆盖全部原版 Boss，不重复开发专项。离线通过不代表实机通过；任务要求不启动游戏时，实机项记为未执行。协作约定见 [AGENTS.md](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/AGENTS.md)，完整发布流程见仓库 skill [isaac-lan-release](https://github.com/BMingSY/isaac-lan/blob/main/.agents/skills/isaac-lan-release/SKILL.md)。
+BUG 修复、需求新增和日常重构按影响范围执行离线回归与必要的局部实机验证。小版本发版只做基本验收与全路线验收，大版本额外覆盖全部原版 Boss，不重复开发专项。离线通过不代表实机通过；任务要求不启动游戏时，实机项记为未执行。协作约定见 [AGENTS.md](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/AGENTS.md)，完整发布流程见仓库 skill [isaac-lan-release](https://github.com/BMingSY/isaac-lan/blob/v0.14.1/.agents/skills/isaac-lan-release/SKILL.md)。
 
 ## 构建与产物
 
@@ -199,7 +199,7 @@ Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Forc
 ./tools/format_powershell.ps1 -Check
 ```
 
-[`ci.yml`](https://github.com/BMingSY/isaac-lan/blob/main/.github/workflows/ci.yml) 在 Linux 检查格式、语法、离线场景和 ASan／LSan／UBSan，在 Windows 构建 x86 产物、校验安装包并执行真实传输测试。PR 默认 `fast`，手动 CI 可选 `full`；报告及失败请求作为产物保存。Windows 流程由 [`build-windows.yml`](https://github.com/BMingSY/isaac-lan/blob/main/.github/workflows/build-windows.yml) 复用，均不需要游戏文件。
+[`release.yml`](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/.github/workflows/release.yml) 在 Linux 执行完整离线检查，在 Windows 构建双后端安装器并校验 x86 发行包。手动运行只做预检；正式发布还需完成隔离实机验收、确认发布文案，再推送与 `VERSION` 对应的版本标签。
 
 Windows 构建后，在能运行 Windows EXE 的环境执行：
 
@@ -423,7 +423,7 @@ python3 tools/run_manual_dual.py --stop
 
 只需启动两个窗口时使用 `--launch-only`：等待双端菜单出现后交回操作，不选择存档、解锁角色或自动联机开局，也不启用延迟中继；此模式的 `--latency-ms` 必须为 0。窗口排列、资料备份和关闭后的恢复与默认模式相同。
 
-运行记录默认保存在 `test-runs/manual-dual/`；`--status`／`--stop` 默认选择最近一次成功启动，也可通过 `--session` 指定目录。仓库 skill 位于 [isaac-dual-test/SKILL.md](https://github.com/BMingSY/isaac-lan/blob/main/.agents/skills/isaac-dual-test/SKILL.md)。离线用例为 [test_manual_dual.py](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/tests/test_manual_dual.py)，覆盖角色解析、双端交接、重复启动、失败清理和资料恢复。
+运行记录默认保存在 `test-runs/manual-dual/`；`--status`／`--stop` 默认选择最近一次成功启动，也可通过 `--session` 指定目录。仓库 skill 位于 [isaac-dual-test/SKILL.md](https://github.com/BMingSY/isaac-lan/blob/v0.14.1/.agents/skills/isaac-dual-test/SKILL.md)。离线用例为 [test_manual_dual.py](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/tests/test_manual_dual.py)，覆盖角色解析、双端交接、重复启动、失败清理和资料恢复。
 
 ## 修改后的契约检查
 

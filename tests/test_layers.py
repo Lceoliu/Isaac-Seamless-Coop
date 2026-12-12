@@ -13,7 +13,7 @@ def test_embedded_inventory_covers_every_component_once():
     assert len(names) == len(set(names))
     assert all((bridge / (name + ".lua")).is_file() for name in names)
     standalone = {"app/main", "app/world", "presentation/menu", "presentation/prediction"}
-    actual = {str(path.relative_to(bridge).with_suffix("")) for path in bridge.rglob("*.lua")}
+    actual = {path.relative_to(bridge).with_suffix("").as_posix() for path in bridge.rglob("*.lua")}
     assert set(names) | standalone == actual
 
 
@@ -73,6 +73,8 @@ def test_core_dependencies_stay_portable():
 def test_lua_components_only_reference_known_modules():
     bridge = ROOT / "src/bridge"
     names = set((bridge / "modules.txt").read_text().splitlines())
+    # netfix_lua_modules() embeds each top-level file from this directory under netfix/.
+    names.update(f"netfix/{file.stem}" for file in (ROOT / "src/netfix/lua").glob("*.lua"))
     for path in bridge.rglob("*.lua"):
         source = path.read_text()
         for name in re.findall(r'(?:modules|_IsaacLanModules)\["([^"]+)"\]', source):

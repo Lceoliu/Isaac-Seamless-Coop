@@ -425,43 +425,56 @@ chat = _IsaacLanModules["runtime/chat"]({
     }),
     bot = bot.command,
     opacity = playerOpacity.command,
-    latency = native.net_latency_compare and function(args, emit)
-        local action, destination = args:match("^%s*(%S+)%s*(.-)%s*$")
-        if not action then
-            emit("用法：/latency steam；/latency udp IP:端口；/latency status；/latency clear")
-            return
-        end
-        local ip, port
-        if action == "udp" then
-            ip, port = endpoint.parse(destination)
-            if not ip then
-                emit("请指定服务器：/latency udp IP:端口")
+    latency = native.net_latency_compare
+        and function(args, emit)
+            local action, destination = args:match("^%s*(%S+)%s*(.-)%s*$")
+            if not action then
+                emit(
+                    "用法：/latency steam；/latency udp IP:端口；/latency status；/latency clear"
+                )
                 return
             end
-        end
-        local result = native.net_latency_compare(action, ip, port)
-        local errors = {
-            not_guest = "请先作为玩家加入要测试的房间。",
-            wrong_endpoint = "当前连接不是指定路线或地址；请先加入对应房间。",
-            wait_samples = "样本不足，请连接后等几秒再试。",
-            unknown_action = "用法：/latency steam；/latency udp IP:端口；/latency status；/latency clear",
-        }
-        if result.code ~= "ok" then
-            emit(errors[result.code])
-            return
-        end
-        for _, route in ipairs({ "steam", "udp" }) do
-            local sample = result[route]
-            if sample then
-                emit(string.format("%s %s：%d 个样本，最低 %d／P50 %d／P95 %d ms",
-                    route == "steam" and "Steam P2P" or "直连 UDP", sample.endpoint,
-                    sample.samples, sample.minMs, sample.p50Ms, sample.p95Ms))
+            local ip, port
+            if action == "udp" then
+                ip, port = endpoint.parse(destination)
+                if not ip then
+                    emit("请指定服务器：/latency udp IP:端口")
+                    return
+                end
             end
-        end
-        if not result.steam and not result.udp then
-            emit("没有已记录的线路；先加入房间，再采集 Steam 或直连数据。")
-        end
-    end,
+            local result = native.net_latency_compare(action, ip, port)
+            local errors = {
+                not_guest = "请先作为玩家加入要测试的房间。",
+                wrong_endpoint = "当前连接不是指定路线或地址；请先加入对应房间。",
+                wait_samples = "样本不足，请连接后等几秒再试。",
+                unknown_action = "用法：/latency steam；/latency udp IP:端口；/latency status；/latency clear",
+            }
+            if result.code ~= "ok" then
+                emit(errors[result.code])
+                return
+            end
+            for _, route in ipairs({ "steam", "udp" }) do
+                local sample = result[route]
+                if sample then
+                    emit(
+                        string.format(
+                            "%s %s：%d 个样本，最低 %d／P50 %d／P95 %d ms",
+                            route == "steam" and "Steam P2P" or "直连 UDP",
+                            sample.endpoint,
+                            sample.samples,
+                            sample.minMs,
+                            sample.p50Ms,
+                            sample.p95Ms
+                        )
+                    )
+                end
+            end
+            if not result.steam and not result.udp then
+                emit(
+                    "没有已记录的线路；先加入房间，再采集 Steam 或直连数据。"
+                )
+            end
+        end,
     feedback = function(text)
         return feedback.submit(text, function(message)
             chat.output(message, { audience = "self" })
@@ -549,9 +562,9 @@ function _IsaacLanViewCommitted()
     challenge.view()
     integration.commit(_IsaacLanState.modStates)
     local pve = _IsaacLanModules["netfix/victim_hits"]
-    local pvp = _IsaacLanModules["netfix/duel_victim_hits"]
-    if pve and pve.viewCommitted then pve.viewCommitted() end
-    if pvp and pvp.viewCommitted then pvp.viewCommitted() end
+    if pve and pve.viewCommitted then
+        pve.viewCommitted()
+    end
 end
 function _IsaacLanActionStep()
     challenge.step()
@@ -686,7 +699,14 @@ function _IsaacLanCommand(action, value)
         lifecycle.close()
         assert(native.input_virtual())
         if action == "room_create" then
-            assert(native.net_roomcode("", value == "private" and 1 or 0, _IsaacLanFingerprint, modFingerprint()))
+            assert(
+                native.net_roomcode(
+                    "",
+                    value == "private" and 1 or 0,
+                    _IsaacLanFingerprint,
+                    modFingerprint()
+                )
+            )
         else
             assert(native.net_host(tonumber(value), _IsaacLanFingerprint, modFingerprint()))
         end
@@ -702,7 +722,9 @@ function _IsaacLanCommand(action, value)
         if action == "room_join" then
             local privacy, code = value:match("^(%d):([A-Z2-7]+)$")
             assert(code and #code == 13, "请输入 13 位房间码")
-            assert(native.net_roomcode(code, tonumber(privacy), _IsaacLanFingerprint, modFingerprint()))
+            assert(
+                native.net_roomcode(code, tonumber(privacy), _IsaacLanFingerprint, modFingerprint())
+            )
         else
             local ip, port = endpoint.parse(value)
             assert(ip, "无效的房主地址或端口")

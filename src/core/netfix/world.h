@@ -128,7 +128,7 @@ inline std::uint32_t roomSeed(std::uint32_t floorSeed, int position) {
 
 // Local display flag (native.netfix.world_minimap): while set, the engine's minimap - the small one
 // and the map button's large one - is not drawn on this end (seam S136 in
-// engine/versions/common/minimap.cpp). Main thread only; nothing on the wire.
+// minimap.cpp). Main thread only; nothing on the wire.
 inline std::atomic<bool>& minimapHidden() {
     static std::atomic<bool> hidden{false};
     return hidden;
@@ -136,7 +136,7 @@ inline std::atomic<bool>& minimapHidden() {
 
 // Local display flag (native.netfix.world_hud_personal): while set, the engine's HUD is this end's
 // own - no team panels, the local player in the single-player layout - exactly as upstream shows it
-// with more than four seats (seam S138 in engine/versions/common/player_hud.h, so every caller of
+// with more than four seats (seam S138 in player_hud.h, so every caller of
 // localOnly follows: team HUD, crafting HUD, the panel anchors of ui.lua). Main thread only;
 // nothing on the wire.
 inline std::atomic<bool>& hudPersonal() {

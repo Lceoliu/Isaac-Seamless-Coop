@@ -271,9 +271,11 @@ int onlineMods(lua_State* L) {
             auto field = [&](std::string tag) {
                 const auto open = "<" + tag + ">", close = "</" + tag + ">";
                 const auto a = xml.find(open);
-                if (a == std::string::npos) return std::string{};
+                if (a == std::string::npos)
+                    return std::string{};
                 const auto b = xml.find(close, a + open.size());
-                return b == std::string::npos ? std::string{} : xml.substr(a + open.size(), b-a-open.size());
+                return b == std::string::npos ? std::string{}
+                                              : xml.substr(a + open.size(), b - a - open.size());
             };
             auto name = field("name");
             if (name.empty()) {
@@ -281,8 +283,10 @@ int onlineMods(lua_State* L) {
                 name.assign(utf.begin(), utf.end());
             }
             lua.createTable(L, 0, 2);
-            lua.pushString(L, name.c_str()); lua.setField(L, -2, "name");
-            lua.pushString(L, field("version").c_str()); lua.setField(L, -2, "version");
+            lua.pushString(L, name.c_str());
+            lua.setField(L, -2, "name");
+            lua.pushString(L, field("version").c_str());
+            lua.setField(L, -2, "version");
             lua.rawSetI(L, -2, ++i);
         }
     }
@@ -405,8 +409,8 @@ void loadSwitches() {
         source = product::defaultSwitches;
         state = "product_defaults";
         if (length && length < 1024) {
-            const auto path =
-                std::filesystem::path(executable).parent_path() / L"isaac-lan" / L"seamless-coop.ini";
+            const auto path = std::filesystem::path(executable).parent_path() / L"isaac-lan" /
+                              L"seamless-coop.ini";
             std::ofstream out(path, std::ios::binary);
             if (out << source)
                 state = "product_defaults_written";
@@ -475,11 +479,11 @@ void inputSampled(std::uint32_t sequence) {
 
 bool bind(lua_State* L, lua::Module module, lan::Session* (*current)()) {
     configure();
-    if (!lua.load(module,
-                  {lua::Symbol::createTable, lua::Symbol::rawSetI, lua::Symbol::pushClosure, lua::Symbol::setField,
-                   lua::Symbol::pushString, lua::Symbol::pushLString, lua::Symbol::pushBoolean,
-                   lua::Symbol::pushInteger, lua::Symbol::checkInteger, lua::Symbol::checkString,
-                   lua::Symbol::toBoolean, lua::Symbol::getTop, lua::Symbol::checkNumber}))
+    if (!lua.load(module, {lua::Symbol::createTable, lua::Symbol::rawSetI, lua::Symbol::pushClosure,
+                           lua::Symbol::setField, lua::Symbol::pushString, lua::Symbol::pushLString,
+                           lua::Symbol::pushBoolean, lua::Symbol::pushInteger,
+                           lua::Symbol::checkInteger, lua::Symbol::checkString,
+                           lua::Symbol::toBoolean, lua::Symbol::getTop, lua::Symbol::checkNumber}))
         return false;
     currentSession = current;
     roster::source = hiddenSeats;

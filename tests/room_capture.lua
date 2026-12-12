@@ -307,20 +307,29 @@ print("PASS room views capture once per room/tick and clear on tick/floor change
 GridEntityType = { GRID_DOOR = 16 }
 local oldGet = room.GetGridEntity
 local reads, scans, casts = 0, 0, 0
-room.GetGridSize = function() return 6 end
+room.GetGridSize = function()
+    return 6
+end
 room.GetGridEntity = function(self, index)
     reads = reads + 1
     return oldGet(self, index)
 end
-local rock = setmetatable({ GetType = function() return 2 end, ToDoor = function()
-    casts = casts + 1
-end }, { __index = grid })
+local rock = setmetatable({
+    GetType = function()
+        return 2
+    end,
+    ToDoor = function()
+        casts = casts + 1
+    end,
+}, { __index = grid })
 grids[4] = rock
 native.room_grid_indices = function(size)
     scans = scans + 1
     local indices = {}
     for i = 0, size - 1 do
-        if grids[i] then indices[#indices + 1] = i end
+        if grids[i] then
+            indices[#indices + 1] = i
+        end
     end
     return indices
 end
@@ -341,7 +350,9 @@ grids[1], grids[3], door.locked = nil, grid, true
 local updated = compare(34, 35, 2)
 assert(scans == 2 and updated[1][Grid.index] == 3 and updated[1][Grid.door][Door.locked])
 assert(before[1][Grid.index] == 1 and not before[1][Grid.door][Door.locked])
-native.room_grid_indices = function() return false end
+native.room_grid_indices = function()
+    return false
+end
 local fallback = cached(1, 36, 5, location, true)[Room.grids]
 assert(codec.encode(fallback) == codec.encode(updated))
 print("PASS TFT scans occupied cells only; live doors, displaced grid cells, and fallback match")
@@ -353,26 +364,44 @@ local visualReads = 0
 grids[4] = nil
 local wallPoses = { { "", 0 }, { "", 0 }, { "wall.anm2", 0 } }
 for i = 1, #wallPoses do
-    grids[i] = setmetatable({ GetType = function() return 15 end,
-        GetSprite = function() return wallPoses[i] end,
-        ToDoor = function() end }, { __index = grid })
+    grids[i] = setmetatable({
+        GetType = function()
+            return 15
+        end,
+        GetSprite = function()
+            return wallPoses[i]
+        end,
+        ToDoor = function() end,
+    }, { __index = grid })
 end
-native.room_grid_indices = function() return { 1, 2, 3 } end
-native.blank_sprite_key = function(value) return value[1] == "" and tostring(value[2]) end
+native.room_grid_indices = function()
+    return { 1, 2, 3 }
+end
+native.blank_sprite_key = function(value)
+    return value[1] == "" and tostring(value[2])
+end
 local walls = dofile(root .. "/src/bridge/sync/room.lua")(fields)(native, function()
     return { 1, 10, 0, 0 }
 end, function(value)
     visualReads = visualReads + 1
     return { table.unpack(value) }
-end, { capture = function() return false end }, enums.EntityType, localEffect, bossRush, megaSatan)
+end, {
+    capture = function()
+        return false
+    end,
+}, enums.EntityType, localEffect, bossRush, megaSatan)
 local firstWalls = walls(1, 37, 5, location, true)[Room.grids]
 assert(visualReads == 2 and firstWalls[1][Grid.sprite] == firstWalls[2][Grid.sprite])
 assert(firstWalls[3][Grid.sprite][1] == "wall.anm2")
 wallPoses[2][2] = 7
 local changedWalls = walls(1, 38, 5, location, true)[Room.grids]
-assert(visualReads == 5 and firstWalls[2][Grid.sprite][2] == 0 and changedWalls[2][Grid.sprite][2] == 7)
+assert(
+    visualReads == 5 and firstWalls[2][Grid.sprite][2] == 0 and changedWalls[2][Grid.sprite][2] == 7
+)
 assert(codec.encode(changedWalls) == codec.encode(walls(1, 39, 5, location, false)[Room.grids]))
-for i = 1, 3 do grids[i] = nil end
+for i = 1, 3 do
+    grids[i] = nil
+end
 print("PASS blank wall sprites reuse exact visuals and respect live changes and loaded resources")
 grids[3], grids[4] = nil, nil
 

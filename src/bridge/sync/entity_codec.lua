@@ -7,8 +7,14 @@ return function(wire)
         local function localEffect(e, kind)
             kind = kind or e.Type
             return kind == schemas.types.ENTITY_EFFECT
-                and (native.presentation_local_effect(kind, e.Variant, e.SubType)
-                    or (EffectVariant and e.Variant == EffectVariant.ISAACS_CARPET and e:GetData().netfixOpeningActor == true))
+                and (
+                    native.presentation_local_effect(kind, e.Variant, e.SubType)
+                    or (
+                        EffectVariant
+                        and e.Variant == EffectVariant.ISAACS_CARPET
+                        and e:GetData().netfixOpeningActor == true
+                    )
+                )
         end
         local function sameNumber(a, b)
             return a == b and math.type(a) == math.type(b) and (a ~= 0 or 1 / a == 1 / b)

@@ -290,16 +290,24 @@ function SuggestedGameDirectory {
     return $firstSteamDirectory
 }
 function SamePayload($Files, $Other) {
-    if (!$Other -or $Files.Count -ne @($Other.PSObject.Properties).Count) { return $false }
-    foreach ($n in $Files.Keys) { if ($Files[$n] -ne (Property $Other $n)) { return $false } }
+    if (!$Other -or $Files.Count -ne @($Other.PSObject.Properties).Count) {
+        return $false
+    }
+    foreach ($n in $Files.Keys) {
+        if ($Files[$n] -ne (Property $Other $n)) {
+            return $false
+        }
+    }
     return $true
 }
 try {
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     if ($Mode -eq 'Locate') {
         $suggested = SuggestedGameDirectory
-        $dir = if ($suggested) { (Resolve-Path -LiteralPath $suggested).ProviderPath }
-        [ordered]@{directory = $dir; release = (Property (ReadJson (Join-Path $PSScriptRoot 'payload.json')) 'release')} | ConvertTo-Json -Compress
+        $dir = if ($suggested) {
+            (Resolve-Path -LiteralPath $suggested).ProviderPath
+        }
+        [ordered]@{directory = $dir; release = (Property (ReadJson (Join-Path $PSScriptRoot 'payload.json')) 'release') } | ConvertTo-Json -Compress
         exit 0
     }
     if (!$GameDirectory) {
@@ -476,36 +484,65 @@ try {
         }
         $release = Property $index 'release'
         $known = Property $previous 'release'
-        if ($release) { $payload['release'] = $release }
+        if ($release) {
+            $payload['release'] = $release
+        }
         if (!$known -and $installed -and $release) {
             $prior = Property $index 'previous'
             $base = Property $index 'embedded'
-            if ($base -and (SamePayload $previousFiles $base.files)) { $known = $base.release }
-            elseif (SamePayload $previousFiles $index.files) { $known = $release }
-            elseif ($prior -and (SamePayload $previousFiles $prior.files)) { $known = $prior.release }
+            if ($base -and (SamePayload $previousFiles $base.files)) {
+                $known = $base.release
+            } elseif (SamePayload $previousFiles $index.files) {
+                $known = $release
+            } elseif ($prior -and (SamePayload $previousFiles $prior.files)) {
+                $known = $prior.release
+            }
         }
         $order = $null
         $otherProduct = $known -and $release -and $known.product -cne $release.product
         if ($known -and $release -and !$otherProduct) {
             $order = ([version]$known.version).CompareTo([version]$release.version)
-            if (!$order) { $order = ([long]$known.revision).CompareTo([long]$release.revision) }
+            if (!$order) {
+                $order = ([long]$known.revision).CompareTo([long]$release.revision)
+            }
         }
         if ($Mode -eq 'Status') {
-            $state = if (!$installed) { 'absent' } elseif ($otherProduct) { 'other' } elseif ($order -gt 0) {
+            $state = if (!$installed) {
+                'absent'
+            } elseif ($otherProduct) {
+                'other'
+            } elseif ($order -gt 0) {
                 'newer'
-            } elseif ($null -eq $order) { 'unversioned' } elseif ($order -lt 0) { 'update' } else { 'current' }
+            } elseif ($null -eq $order) {
+                'unversioned'
+            } elseif ($order -lt 0) {
+                'update'
+            } else {
+                'current'
+            }
             $missing = !$validMarker -or !$hasRecord
             foreach ($n in @(@($sources.Keys) + @($previousFiles.Keys) | Select-Object -Unique)) {
                 $path = Join-Path $GameDirectory $n
-                if (!(Test-Path -LiteralPath $path)) { if ($previousFiles.Contains($n)) { $missing = $true }; continue }
+                if (!(Test-Path -LiteralPath $path)) {
+                    if ($previousFiles.Contains($n)) {
+                        $missing = $true
+                    }; continue
+                }
                 AssertRegular $path
                 $actual = Hash $path
-                if ($actual -ne $previousFiles[$n] -and $actual -ne $payload.files[$n]) { $state = 'conflict'; break }
-                if ($state -eq 'current' -and $actual -ne $payload.files[$n]) { $missing = $true }
+                if ($actual -ne $previousFiles[$n] -and $actual -ne $payload.files[$n]) {
+                    $state = 'conflict'; break
+                }
+                if ($state -eq 'current' -and $actual -ne $payload.files[$n]) {
+                    $missing = $true
+                }
             }
-            if ($installed -and $missing -and $state -notin @('conflict','newer','other')) { $state = 'repair' }
+            if ($installed -and $missing -and $state -notin @('conflict', 'newer', 'other')) {
+                $state = 'repair'
+            }
             [ordered]@{installed = $installed; gameCompatible = $compatible; gameBuild = $expectedBuild; detail = $detail; directory = $GameDirectory
-                state = $state; installedRelease = $known; packageRelease = $release; legacyVersion = (Property $previous 'extension_version')} | ConvertTo-Json -Depth 4
+                state = $state; installedRelease = $known; packageRelease = $release; legacyVersion = (Property $previous 'extension_version')
+            } | ConvertTo-Json -Depth 4
             exit 0
         }
         if ($release -and ($otherProduct -or $order -gt 0)) {

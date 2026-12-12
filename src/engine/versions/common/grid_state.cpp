@@ -186,8 +186,8 @@ bool bind(lua_State* L, HMODULE module, Address base) {
                            isaac::lua::Symbol::checkInteger, isaac::lua::Symbol::checkString,
                            isaac::lua::Symbol::pushLString, isaac::lua::Symbol::pushBoolean,
                            isaac::lua::Symbol::createTable, isaac::lua::Symbol::pushInteger,
-                           isaac::lua::Symbol::rawSetI,
-                           isaac::lua::Symbol::pushClosure, isaac::lua::Symbol::setField}))
+                           isaac::lua::Symbol::rawSetI, isaac::lua::Symbol::pushClosure,
+                           isaac::lua::Symbol::setField}))
         return false;
     image = base;
     lua.pushClosure(L, occupiedGridIndices, 0);

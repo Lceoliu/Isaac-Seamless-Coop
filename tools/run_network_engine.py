@@ -596,7 +596,8 @@ def main():
             raise RuntimeError(f"Test interrupted by signal {signum}")
 
     signal.signal(signal.SIGTERM, interrupted)
-    signal.signal(signal.SIGHUP, interrupted)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, interrupted)
     try:
         if args.latency_ms:
             from datagram_relay import DatagramRelay as Relay

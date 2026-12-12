@@ -2,7 +2,7 @@
 
 **Seamless Coop 与上游的区别：**本页记录上游 Isaac LAN 的工坊发布机制。Seamless Coop 不使用上游工坊更新或反馈服务器；请从 [GitHub Releases](https://github.com/Lceoliu/Isaac-Seamless-Coop/releases/latest) 更新，或在 [Issues](https://github.com/Lceoliu/Isaac-Seamless-Coop/issues) 反馈。
 
-更新现有 [Isaac LAN / 局域网联机](https://steamcommunity.com/sharedfiles/filedetails/?id=3817760679) 条目，使用 GitHub 自动发版 CI 生成的正式安装包和已确认文案。App ID 为 `250900`，条目 ID 为 `3817760679`；不为新版本创建新条目。每次发版同时更新 Mod 版本、更新记录，以及默认语言和简体中文介绍顶部的当前版本内容，完整流程见仓库 skill [isaac-lan-release](https://github.com/BMingSY/isaac-lan/blob/main/.agents/skills/isaac-lan-release/SKILL.md)。
+更新现有 [Isaac LAN / 局域网联机](https://steamcommunity.com/sharedfiles/filedetails/?id=3817760679) 条目，使用 GitHub 自动发版 CI 生成的正式安装包和已确认文案。App ID 为 `250900`，条目 ID 为 `3817760679`；不为新版本创建新条目。每次发版同时更新 Mod 版本、更新记录，以及默认语言和简体中文介绍顶部的当前版本内容，完整流程见仓库 skill [isaac-lan-release](https://github.com/BMingSY/isaac-lan/blob/v0.14.1/.agents/skills/isaac-lan-release/SKILL.md)。
 
 每次发版使用 `--replace-notes-version` 更新两种语言的顶部版本说明，保留 `-----` 后的各自介绍。首次建立版本说明时使用 `--prepend-notes`。两种语言共用一份项目介绍且安装方法有变化时，使用 `--guide` 同步更新介绍和下载文件中的安装说明。
 
@@ -11,7 +11,7 @@
 ## 准备环境
 
 - Windows Steam 已登录条目所有者账号，并已安装以撒；无需启动游戏，也无需再次执行游戏验收。
-- GitHub 标签对应的 [Build and release](https://github.com/BMingSY/isaac-lan/blob/main/.github/workflows/release.yml) 全部必需任务已通过，GitHub Release 与附件已发布，当前检出的发布说明对应目标标签。文案按 [AGENTS.md](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/AGENTS.md#发布文案约定) 审阅；已有授权且措辞不变时直接复用。
+- GitHub 标签对应的 [Build and release](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/.github/workflows/release.yml) 全部必需任务已通过，GitHub Release 与附件已发布，当前检出的发布说明对应目标标签。文案按 [AGENTS.md](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/AGENTS.md#发布文案约定) 审阅；已有授权且措辞不变时直接复用。
 - Python 环境已安装 [工具依赖](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/tools/requirements-ci.txt)，`gh` 已登录；Windows x86 构建环境按[开发与测试](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/docs/development-and-testing.md) 配置。
 
 构建发布工具，它不包含在玩家安装包中：

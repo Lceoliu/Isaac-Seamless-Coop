@@ -372,7 +372,10 @@ return function(deps, wire)
                 chat.output(line, { audience = "self" })
             end
             if deps.latency then
-                chat.output("/latency：Steam 与指定服务器的本地延迟对照", { audience = "self" })
+                chat.output(
+                    "/latency：Steam 与指定服务器的本地延迟对照",
+                    { audience = "self" }
+                )
             end
             for _, entry in ipairs(deps.commands.entries) do
                 if entry.help then

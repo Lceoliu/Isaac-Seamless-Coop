@@ -60,7 +60,7 @@
 
 # 发布文案约定
 
-发版准备、验收和发布使用仓库 skill [isaac-lan-release](https://github.com/BMingSY/isaac-lan/blob/main/.agents/skills/isaac-lan-release/SKILL.md)。正式包必须通过 [GitHub 自动发版 CI](https://github.com/BMingSY/isaac-lan/blob/main/.github/workflows/release.yml)生成并发布，不用手动上传或本地创建 Release 绕过该流程。
+发版准备、验收和发布使用仓库 skill [isaac-lan-release](https://github.com/BMingSY/isaac-lan/blob/v0.14.1/.agents/skills/isaac-lan-release/SKILL.md)。正式包必须通过 [GitHub 自动发版 CI](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/.github/workflows/release.yml)生成并发布，不用手动上传或本地创建 Release 绕过该流程。
 
 - 版本描述按实际变化选择“新特性”“BUG修复”“体验优化”分类；没有对应内容时省略该分类，不凑新特性。
 - 对照上一次正式发布的标签和本次候选提交，按玩家从上一版升级后能感知的最终差异撰写文案。同一变化涉及多个提交或 PR 时合并表述。

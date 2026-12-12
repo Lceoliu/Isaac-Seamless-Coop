@@ -309,14 +309,20 @@ ViewScope::~ViewScope() {
 } // namespace isaac::input
 // Isolated bootstrap fixture: no dedicated host or performance collector.
 namespace isaac::netfix::headless_gl {
-bool shouldSkipScene(bool) { return false; }
+bool shouldSkipScene(bool) {
+    return false;
 }
+} // namespace isaac::netfix::headless_gl
 namespace isaac::diagnostics {
-bool enabled() { return false; }
-void sample(std::string_view, double) {}
+bool enabled() {
+    return false;
 }
+void sample(std::string_view, double) {}
+} // namespace isaac::diagnostics
 namespace isaac::runtime {
-bool steadyDedicatedHostScene() { return false; }
+bool steadyDedicatedHostScene() {
+    return false;
+}
 int localViewSlot() {
     return localSlot;
 }

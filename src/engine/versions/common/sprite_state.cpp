@@ -51,8 +51,8 @@ int blankKey(lua_State* L) {
     key[colorValues + 5] = at<std::uint32_t>(s, o.shadow);
     key[colorValues + 6] = at<std::uint32_t>(s, o.speed);
     key[colorValues + 7] = at<std::uint32_t>(s, o.flags);
-    key[colorValues + 8] = at<bool>(s, o.flipX) | (at<bool>(s, o.flipY) << 1) |
-                            (at<bool>(s, o.overlayFirst) << 2);
+    key[colorValues + 8] =
+        at<bool>(s, o.flipX) | (at<bool>(s, o.flipY) << 1) | (at<bool>(s, o.overlayFirst) << 2);
     lua.pushLString(L, reinterpret_cast<const char*>(key.data()), sizeof(key));
     return 1;
 }

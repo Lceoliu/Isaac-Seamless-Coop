@@ -301,8 +301,7 @@ int roomLayoutImpl(lua_State* L, bool cache) {
             if (cache && !changed && key.index >= 0 &&
                 at<Address>(desc, bindings.roomDescriptor.data) ==
                     reinterpret_cast<Address>(stored.data()) &&
-                stored == config &&
-                at<Address>(desc, bindings.roomDescriptor.overrideData) == 0 &&
+                stored == config && at<Address>(desc, bindings.roomDescriptor.overrideData) == 0 &&
                 at<int>(desc, bindings.roomDescriptor.gridIndex) == gridIndex &&
                 at<int>(desc, bindings.roomDescriptor.safeGridIndex) == key.index &&
                 at<int>(desc, bindings.roomDescriptor.listIndex) == listIndex &&
@@ -316,7 +315,8 @@ int roomLayoutImpl(lua_State* L, bool cache) {
                     std::span<const int, floorRoomCount>(
                         reinterpret_cast<const int*>(game() + bindings.game.mapOffsets),
                         floorRoomCount),
-                    at<unsigned>(game(), bindings.game.roomCount), key.dimension, listIndex, cells)) {
+                    at<unsigned>(game(), bindings.game.roomCount), key.dimension, listIndex,
+                    cells)) {
                 lua.pushBoolean(L, true);
                 return 1;
             }

@@ -72,17 +72,20 @@ void switchesAndCaps() {
     require(features.size() == 16, "Unexpected feature catalog size");
     require(findFeature("wan_transport") == Feature::wanTransport, "Missing wan_transport");
     require(findFeature("fast_publish") == Feature::fastPublish, "Missing fast_publish");
-    require(findFeature("dedicated_isolation") == Feature::dedicatedIsolation, "Missing dedicated_isolation");
+    require(findFeature("dedicated_isolation") == Feature::dedicatedIsolation,
+            "Missing dedicated_isolation");
     require((localOnly & bit(Feature::fastPublish)) != 0, "fast_publish must be localOnly");
     require((localOnly & bit(Feature::wanTransport)) == 0, "wan_transport must be announced");
-    require((localOnly & bit(Feature::dedicatedIsolation)) == 0, "dedicated_isolation must be announced");
+    require((localOnly & bit(Feature::dedicatedIsolation)) == 0,
+            "dedicated_isolation must be announced");
 
     const auto parsed = parseSwitches("[features]\nchannel = true\nwan_transport = "
                                       "true\nfast_publish = true\ndedicated_isolation = true\n");
     require(parsed.warnings.empty(), "Valid switches produced warnings");
     require((parsed.enabled & bit(Feature::wanTransport)) != 0, "wan_transport not parsed");
     require((parsed.enabled & bit(Feature::fastPublish)) != 0, "fast_publish not parsed");
-    require((parsed.enabled & bit(Feature::dedicatedIsolation)) != 0, "dedicated_isolation not parsed");
+    require((parsed.enabled & bit(Feature::dedicatedIsolation)) != 0,
+            "dedicated_isolation not parsed");
     require((announced(parsed.enabled) & bit(Feature::wanTransport)) != 0,
             "wan_transport missing from announced mask");
     require((announced(parsed.enabled) & bit(Feature::fastPublish)) == 0,

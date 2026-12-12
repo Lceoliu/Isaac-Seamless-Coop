@@ -314,7 +314,9 @@ local function rehide()
 end
 -- Called once by the bridge after each committed view; neither detector wraps the other.
 function M.viewCommitted()
-    if next(hidden) then guarded("rehide", rehide) end
+    if next(hidden) then
+        guarded("rehide", rehide)
+    end
 end
 local function show(id, entry, reason, now)
     entry.shown = true

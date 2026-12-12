@@ -73,9 +73,8 @@ inline void completeArrivalControls(int animation, bool& controlsEnabled, int na
 inline bool mapRoomRegistered(std::span<const int, 507> offsets, unsigned count, int dimension,
                               int listIndex, std::span<const unsigned> cells) {
     return count > static_cast<unsigned>(listIndex) &&
-           std::all_of(cells.begin(), cells.end(), [&](unsigned cell) {
-               return offsets[dimension * 169 + cell] == listIndex;
-           });
+           std::all_of(cells.begin(), cells.end(),
+                       [&](unsigned cell) { return offsets[dimension * 169 + cell] == listIndex; });
 }
 inline void registerMapRoom(std::span<int, 507> offsets, unsigned& count, int dimension, int index,
                             int listIndex, std::span<const unsigned> cells) {

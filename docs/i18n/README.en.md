@@ -8,4 +8,35 @@ Standalone multiplayer platform, without TFT gameplay. Close the game and run th
 
 The offline ZIP includes Install.cmd and Uninstall.cmd. Build by running tools/build_windows_release.ps1 with CMake, Ninja, 32-bit MinGW-w64 and Python 3.11+ in PATH, Windows PowerShell and the .NET Framework compiler. Outputs are written to dist/. The source and binary releases contain no game executable or Steam account data. For platform feature switches and docs index, see [platform features](../../netfix/README.md) and [docs/README.md](../README.md).
 
+<details>
+<summary>Default settings</summary>
+
+Edit `isaac-lan/config.ini` after the first launch. Restart the game to apply changes.
+
+```ini
+[network]
+input_hz = 60
+
+[players]
+others_opacity = 100
+movement_prediction = true
+
+[logging]
+level = INFO
+
+[diagnostics]
+performance = false
+sample_interval_ms = 1000
+
+[chat]
+toggle_key = 192
+background_opacity = 70
+background_image =
+background_color = 231B18
+border_color = 79604C
+text_color = E8DFCB
+```
+
+</details>
+
 [Contributing](../../CONTRIBUTING.md) · [License](../../LICENSE). Selling this mod or modified copies is prohibited.
