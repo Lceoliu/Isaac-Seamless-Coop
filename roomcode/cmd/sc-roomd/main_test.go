@@ -40,8 +40,14 @@ func TestRoomIsolation(t *testing.T) {
 	guest := open(wire.Request{Code: host.Code, DirectOnly: true})
 	g2 := open(wire.Request{Code: host.Code, DirectOnly: true})
 	_ = open(wire.Request{Code: host.Code, DirectOnly: true})
+	for slot := 5; slot <= 10; slot++ {
+		cred := open(wire.Request{Code: host.Code, DirectOnly: true})
+		if int(cred.Slot) != slot {
+			t.Fatalf("slot=%d, want %d", cred.Slot, slot)
+		}
+	}
 	if st, _ := post("/v1/open", "", wire.Request{Code: host.Code, DirectOnly: true}); st != 409 {
-		t.Fatal("fifth member accepted")
+		t.Fatal("eleventh member accepted")
 	}
 	if st, _ := post("/v1/peers", "wrong", host); st != 403 {
 		t.Fatal("bearer required")

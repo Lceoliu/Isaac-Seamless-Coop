@@ -12,6 +12,8 @@ return function(deps)
         cells - width + middle,
         middle * width,
         middle * width + width - 1,
+        middle // 2,
+        cells - 1 - middle // 2,
     }
     local function descriptor(level, index)
         local room = level:GetRoomByIdx(index, 0)

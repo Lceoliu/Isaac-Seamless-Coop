@@ -79,6 +79,8 @@ class Rooms {
     ~Rooms();
     bool available();
     bool ownsLobby(Id id) const;
+    std::string cachedPlayerName(unsigned slot, unsigned localSlot,
+                                 std::span<const std::string> guests) const;
     void poll(const BuildIdentity& identity, bool inLobby, std::span<const std::string> seats,
               Logger log);
     bool create();

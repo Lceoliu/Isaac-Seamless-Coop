@@ -1557,9 +1557,15 @@ void progression() {
     require(awarded.counters[azazelMark] == 3 &&
                 mergeProgress(awarded, common, current, guest) == awarded,
             "Repeated hard victory did not upgrade idempotently");
+    current.earned.achievements[azazelUnlock] |= 1u << 8;
+    current.earned.counters[azazelMark] |= 1u << 9;
     Writer awards(Message::ending);
     awards.progress(current);
-    require(awards.bytes.size() + 128 < maxMessageSize, "Progress awards exceed lifecycle budget");
+    require(awards.bytes.size() + 128 < maxProgressMessageSize && validMessageSize(awards.bytes),
+            "Progress awards exceed lifecycle budget");
+    auto oversizedInput = awards.bytes;
+    oversizedInput[0] = static_cast<std::uint8_t>(Message::input);
+    require(!validMessageSize(oversizedInput), "Progress budget leaked into ordinary input");
     Reader decoded(awards.bytes);
     decoded.u8();
     require(decoded.progress() == current, "Earned progress did not survive transport");
@@ -1899,7 +1905,14 @@ void roomOptionsAndMarks() {
             const unsigned count = format == 8 ? saved.locations.size() : Archive::legacyCharacters;
             for (unsigned i = 0; i < count; ++i)
                 legacy.u16(saved.settings.characters[i]);
-            legacy.progress(progress, format >= 5);
+            legacy.progress(progress, false);
+            // Old archives stored one byte per award, not the live protocol width.
+            if (format >= 5) {
+                for (auto flag : progress->earned.achievements)
+                    legacy.u8(flag);
+                for (auto flag : progress->earned.counters)
+                    legacy.u8(flag);
+            }
             legacy.u8(saved.locations.size());
             for (const auto& p : saved.locations) {
                 legacy.u32(p.dimension);

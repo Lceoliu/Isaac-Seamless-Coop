@@ -86,6 +86,7 @@ void __attribute__((fastcall)) renderLocalRoom(void* game, void*) {
         !(bindings.probe &&
           bindings.probe->render(game, originalGameRender, runtime::localViewSlot())))
         originalGameRender(game);
+    runtime::finishPresent();
     frontend::render();
     if (measure)
         diagnostics::sample("scene.draw", std::chrono::duration<double, std::milli>(

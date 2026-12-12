@@ -165,7 +165,7 @@ void assignment() {
     require(actors[0] == expected, "Assignment wrote outside the audited controller field");
     calls.clear();
     require(!players::assign(0, 0, 1) && !players::assign(address(image), 1, 1) &&
-                !players::assign(address(image), 0, 0) && !players::assign(address(image), 0, 9),
+                !players::assign(address(image), 0, 0) && !players::assign(address(image), 0, 11),
             "Invalid assignment was accepted");
     roster[0] = 0;
     require(!players::assign(address(image), 0, 1) && calls.empty(),
@@ -233,7 +233,7 @@ void failures() {
     require(!players::spawn(0, 0, 1, rewards) && !players::spawn(address(image), -1, 1, rewards) &&
                 !players::spawn(address(image), 65536, 1, rewards) &&
                 !players::spawn(address(image), 0, 0, rewards) &&
-                !players::spawn(address(image), 0, 9, rewards) && calls.empty(),
+                !players::spawn(address(image), 0, 11, rewards) && calls.empty(),
             "Invalid spawn parameters reached native code");
     for (auto end :
          {address(roster.data()) - 4, address(roster.data()) + 1, address(roster.data()) + 36}) {

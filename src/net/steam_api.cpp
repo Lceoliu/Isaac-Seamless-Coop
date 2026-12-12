@@ -78,6 +78,7 @@ bool Api::bind() {
         return false;
     initRelay = [](ISteamNetworkingUtils* utils) { utils->InitRelayNetworkAccess(); };
     load(library, hasFriend, "SteamAPI_ISteamFriends_HasFriend");
+    load(library, friendName, "SteamAPI_ISteamFriends_GetFriendPersonaName");
     localPingLocation = localLocation;
     estimatePing = estimateFromLocal;
     // Newer game DLLs can receive cold-start arguments through Steam instead of argv.

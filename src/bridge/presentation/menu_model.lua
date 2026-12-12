@@ -14,10 +14,15 @@ return function(Phase, Command, endpoint, characters, text)
         return phase == Phase.idle or phase == Phase.failed or phase == Phase.closed
     end
     local function readableVersion(version)
-        if type(version) ~= "string" then return version end
+        if type(version) ~= "string" then
+            return version
+        end
         -- Keep the build number when explaining a mismatch, but never show a wire identifier.
-        return (version:gsub("^(%d+%.%d+%.%d+)%+netfix%.(%d+)$","v%1 (r%2)")
-                       :gsub("^(%d+%.%d+%.%d+)%+coop%.(%d+)$","v%1 (r%2)"))
+        return (
+            version
+                :gsub("^(%d+%.%d+%.%d+)%+netfix%.(%d+)$", "v%1 (r%2)")
+                :gsub("^(%d+%.%d+%.%d+)%+coop%.(%d+)$", "v%1 (r%2)")
+        )
     end
     local function compatibilityError(status)
         local failure = status.compatibilityError
@@ -537,8 +542,14 @@ return function(Phase, Command, endpoint, characters, text)
                     ui.page, ui.selection, ui.steamReturn = "steamOptions", 1, index
                 end)
             end
-            row(text("离开房间"), function()
-                if command("close") and status.transport == "steam" then
+            local U = rawget(_G, "_NetfixUi")
+            if U and status.transport == "roomcode" then
+                U.copyCodeRow(row, ui)
+            end
+            row(U and host and U.text(U.lang(), "disband") or text("离开房间"), function()
+                if U then
+                    U.back(ui, status)
+                elseif command("close") and status.transport == "steam" then
                     ui.page, ui.selection = "steam", 1
                 end
             end)

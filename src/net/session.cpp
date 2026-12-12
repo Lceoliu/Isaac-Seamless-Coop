@@ -323,7 +323,7 @@ struct Session::Impl {
         Writer info(Message::latency);
         info.string(integrationRun);
         info.u32(integrationEpoch);
-        info.u8(activeMask);
+        info.u16(activeMask);
         for (unsigned slot = 0; slot < playerCount; ++slot) {
             if (!(activeMask & (1u << slot)))
                 continue;
@@ -469,7 +469,7 @@ struct Session::Impl {
         w.string(integrationRun);
         w.u32(integrationEpoch);
         w.u32(value.firstTick);
-        w.u8(value.connected);
+        w.u16(value.connected);
         w.u32(size);
         w.u64(checksum);
         return w;
@@ -577,8 +577,8 @@ struct Session::Impl {
         if (type == Message::latency && !hosting && p.accepted) {
             const auto run = r.string();
             const auto epoch = r.u32();
-            const auto members = r.u8();
-            if (!(members & 1))
+            const auto members = r.u16();
+            if (!(members & 1) || members > allPlayersMask)
                 throw std::runtime_error("Invalid latency roster");
             const auto now = Clock::now();
             for (unsigned i = 0; i < maxPlayers; ++i) {

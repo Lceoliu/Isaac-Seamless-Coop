@@ -7,7 +7,7 @@
 | 文件 | 作用 |
 |---|---|
 | [`PRODUCT`](PRODUCT) | 定义发行包名与产品名称（`Seamless Coop`） |
-| [`VERSION`](VERSION) | 当前平台扩展修订号（`28`），与平台版本号共同构成完整构建标识 |
+| [`VERSION`](VERSION) | 当前平台扩展修订号（`29`），与平台版本号共同构成完整构建标识 |
 | [产品默认配置](netfix.product.ini) | 产品安装器随包默认开启的开关集合；玩家已有 `isaac-lan/seamless-coop.ini` 缺失新键时通过 `withProductDefaults()` 自动补齐，显式写过的值保持不变 |
 | [完整开关模板](netfix.example.ini) | 全部 16 个 `[features]` 开关的完整说明与默认值模板（全部默认 `false`） |
 
@@ -40,7 +40,7 @@
 |---|---|---|---|
 | `world` | v2 | 协商 | 原生蓝图实例化世界（[世界生成模块](../src/netfix/world)、`0x83`）：按蓝图逐格放房与按模板重置房间（Repentance+ 后端） |
 | `mode_hud` | v1 | 协商 | 通用玩法挑战与模式 HUD 接缝（`autochess` 等上层玩法通过覆盖层/补丁接入此能力槽位） |
-| `host_half_input` | v1 | 仅本机 | 房主本机玩家在半帧更新中读取当前按键输入 |
+| `host_half_input` | v1 | 仅本机 | 房主半帧读取当前按键；开启 movement_prediction 时仅在绘制中预览本机主身体的下一半步 |
 | `experimental_kinds` | v1 | 仅本机 | 允许 Lua 收发实验消息区间 `0xf0`–`0xfe` |
 | `diagnostics` | v1 | 仅本机 | 写本地 JSONL 时序追踪文件 |
 

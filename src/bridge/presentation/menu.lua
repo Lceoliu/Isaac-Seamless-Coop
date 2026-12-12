@@ -65,7 +65,9 @@ function _IsaacLanMenuOpen(returning, transport)
             ui.page = "modes"
         end
     end
-    if ui.page == "modes" and online and rawget(_G, "_NetfixUi") then online.open() end
+    if ui.page == "modes" and online and rawget(_G, "_NetfixUi") then
+        online.open()
+    end
     ui.selection, ui.editing = 1, nil
     ui.ruleReturn, ui.listScroll, ui.modReturn = nil, nil, nil
     ui.autoReturn, ui.autoScroll = nil, nil
@@ -155,8 +157,11 @@ local amber = KColor(0.45, 0.27, 0.06, 1)
 local function load()
     local language = not resources.native_lobby and Options.Language
     local locale = menuLocale(resources.native_lobby, language)
-    -- netfix-seam:begin S83 netfix ui: the menu follows the game's language (Chinese, else English)
-    locale = rawget(_G, "_NetfixUi") and _NetfixUi.locale(menuLocale, Options.Language) or locale
+    -- netfix-seam:begin S83 netfix ui: the fonts and translator follow the same language
+    if rawget(_G, "_NetfixUi") then
+        language = _NetfixUi.lang()
+        locale = _NetfixUi.locale(menuLocale, language)
+    end
     -- netfix-seam:end S83
     if assets and translate == locale then
         return
@@ -377,7 +382,7 @@ function _IsaacLanMenuRender(
         end
         -- netfix-seam:begin S85 netfix ui: a strip on a dedicated server's death screen
         if rawget(_G, "_NetfixUi") then
-            _NetfixUi.overlay(text, origin, assets)
+            _NetfixUi.overlay(text, origin, assets, character)
         end
         -- netfix-seam:end S85
         return false
@@ -650,8 +655,10 @@ function _IsaacLanMenuRender(
     end
     -- netfix-seam:end S74
     if not modes and count > 4 then
+        local U = rawget(_G, "_NetfixUi")
+        local step = count > 8 and 41 or 50
         for i = 0, count - 1 do
-            local x, y = 198 + (i % 2) * 132, 30 + (i // 2) * 50
+            local x, y = 198 + (i % 2) * 132, 30 + (i // 2) * step
             local id = status[(phase == Phase.lobby and "choice" or "character") .. i] or 0
             if phase == Phase.lobby and status["random" .. i] then
                 id = characters.random
@@ -659,15 +666,18 @@ function _IsaacLanMenuRender(
             local label = phase == Phase.lobby
                     and (status["ready" .. i] == 1 and "已准备" or "选择中")
                 or ((status.connected or 0) & (1 << i) ~= 0 and "在线" or "等待归队")
-            text(
-                "P" .. (i + 1) .. "  " .. character(id),
-                x,
-                y,
-                12,
-                i == localSlot and amber or ink,
-                122
-            )
-            text(message(label), x, y + 16, 10, faded)
+            local name, ping = character(id), nil
+            if U then
+                name, ping = U.compactSeat(i, localSlot, status, name)
+            else
+                name = "P" .. (i + 1) .. "  " .. name
+            end
+            text(name, x, y, 12, i == localSlot and amber or ink, 122)
+            local pingWidth = ping and smallTextWidth(ping) or 0
+            text(message(label), x, y + 16, 10, faded, 118 - pingWidth)
+            if ping then
+                text(ping, x + 122 - pingWidth, y + 16, 10, amber)
+            end
         end
     else
         for i = 0, ((modes or count == 0) and -1 or 3) do

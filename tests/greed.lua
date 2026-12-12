@@ -99,7 +99,7 @@ local function environment(difficulty)
             return 3
         end,
         rooms_sync = function(bytes)
-            local _, count, slot, _, index = string.unpack(">BBBi4i4", bytes)
+            local _, count, slot, _, index = string.unpack(">I2BBi4i4", bytes)
             assert(count == 1 and slot == 1)
             position = index
             return true

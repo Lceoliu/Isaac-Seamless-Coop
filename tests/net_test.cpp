@@ -2311,7 +2311,7 @@ void accessWireValidation() {
             start.string(std::string(32, 'b'));
             start.u32(0);
             start.u32(0);
-            start.u8(3);
+            start.u16(3);
             start.u32(0);
             start.u64(snapshotHash({}));
             remote.send(start);
@@ -3682,8 +3682,8 @@ void sampledCompression() {
         require(!sender.canCapture(40), "Pending state requested redundant capture");
         const auto packet = sender.next(codec, 40);
         require(packet.has_value(), "Healthy sender stopped advancing");
-        // Data after the fixed 37-byte world header is the compressed body.
-        require(packet->bytes.size() == 37 + sender.trace.wire, "Snapshot header grew with roster");
+        // Data after the fixed 38-byte world header is the compressed body.
+        require(packet->bytes.size() == 38 + sender.trace.wire, "Snapshot header grew with roster");
         if (!tick)
             require(!sender.canCapture(40) && sender.canCapture(40, true),
                     "An oversized in-flight view blocked its permitted fresh replacement");

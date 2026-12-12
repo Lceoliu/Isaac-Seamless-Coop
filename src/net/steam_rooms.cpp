@@ -4,6 +4,7 @@
 // netfix-seam:end S97
 #include <shellapi.h>
 #include <algorithm>
+#include <charconv>
 #include <tuple>
 #include <utility>
 
@@ -110,6 +111,29 @@ bool Rooms::available() {
 std::string Rooms::field(Id id, const char* key) const {
     const auto* value = api.get(api.match, id, key);
     return value ? value : "";
+}
+std::string Rooms::cachedPlayerName(unsigned slot, unsigned localSlot,
+                                    std::span<const std::string> guests) const {
+    if (!active())
+        return {};
+    if (slot == localSlot)
+        return displayName(api.name(api.friends));
+    if (!api.friendName)
+        return {};
+    // Only the host knows which guest occupies which seat. Lobby membership
+    // order is not seat order. Read cached persona names; never request data.
+    Id account = host;
+    if (slot) {
+        if (!hosting() || slot > guests.size())
+            return {};
+        const auto& id = guests[slot - 1];
+        const auto end = id.data() + id.size();
+        const auto parsed = std::from_chars(id.data(), end, account, 16);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || !account)
+            return {};
+    }
+    const auto* name = api.friendName(api.friends, account);
+    return name && std::string_view(name) != "[unknown]" ? displayName(name) : std::string{};
 }
 bool Rooms::ownsLobby(Id id) const {
     return bound && id && field(id, marker) == kind;

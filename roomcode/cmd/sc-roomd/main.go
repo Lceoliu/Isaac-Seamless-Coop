@@ -19,6 +19,9 @@ import (
 	"time"
 )
 
+// Room IDs are one-based; the host is member 1.
+const maxMembers = 10
+
 type member struct {
 	key          []byte
 	secret, edge string
@@ -29,7 +32,7 @@ type member struct {
 type room struct {
 	id   uint64
 	code string
-	m    [5]*member
+	m    [maxMembers + 1]*member
 }
 type server struct {
 	sync.Mutex
@@ -47,7 +50,7 @@ func (s *server) sweep(now time.Time) {
 			delete(s.rooms, id)
 			continue
 		}
-		for i := 2; i <= 4; i++ {
+		for i := 2; i <= maxMembers; i++ {
 			if m := r.m[i]; m != nil && now.Sub(m.last) > 90*time.Second {
 				r.m[i] = nil
 			}
@@ -107,9 +110,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 				http.Error(w, "unknown or expired room", 404)
 				return
 			}
-			for slot = 2; slot <= 4 && r.m[slot] != nil; slot++ {
+			for slot = 2; slot <= maxMembers && r.m[slot] != nil; slot++ {
 			}
-			if slot > 4 {
+			if slot > maxMembers {
 				http.Error(w, "room full", 409)
 				return
 			}
@@ -124,7 +127,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 			Room uint64
 			Slot byte
 		}
-		if json.NewDecoder(bytes.NewReader(body)).Decode(&a) != nil || a.Slot < 1 || a.Slot > 4 {
+		if json.NewDecoder(bytes.NewReader(body)).Decode(&a) != nil || a.Slot < 1 || a.Slot > maxMembers {
 			http.Error(w, "bad request", 400)
 			return
 		}
@@ -146,7 +149,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 		}
 		m.last = now
 		v := wire.View{}
-		for i := 1; i <= 4; i++ {
+		for i := 1; i <= maxMembers; i++ {
 			n := r.m[i]
 			if n == nil || byte(i) == a.Slot || (i != 1 && a.Slot != 1) || !n.addr.IsValid() || !m.addr.IsValid() {
 				continue
@@ -176,7 +179,7 @@ func (s *server) packet(b []byte, addr netip.AddrPort) ([]byte, netip.AddrPort) 
 	}
 	r := s.rooms[wire.Number(b[8:])]
 	src := b[5]
-	if r == nil || src == 0 || src > 4 {
+	if r == nil || src == 0 || src > maxMembers {
 		return nil, addr
 	}
 	m := r.m[src]

@@ -102,7 +102,7 @@ local function environment()
         actor_owner = function(_, physical)
             return physical
         end,
-        max_players = 8,
+        max_players = 10,
         player_owner = function(p)
             return p.ControllerIndex
         end,
@@ -134,7 +134,7 @@ local function environment()
             return true
         end,
         rooms_sync = function(bytes)
-            local _, count, cursor = string.unpack(">BB", bytes)
+            local _, count, cursor = string.unpack(">I2B", bytes)
             for _ = 1, count do
                 local slot, dimension, index, x, y
                 slot, dimension, index, x, y, cursor = string.unpack(">Bi4i4ff", bytes, cursor)

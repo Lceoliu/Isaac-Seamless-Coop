@@ -40,4 +40,35 @@ heads = { ["0"] = 0, ["1"] = 0 }
 assert(not pcall(bind, status, true), "Duplicate guest reused the host actor")
 heads = { ["0"] = 0 }
 assert(not pcall(bind, status, true), "An absent guest was accepted through GetPlayer fallback")
+-- The native checkpoint may return just eight heads. Only the replica can
+-- recover missing tail seats from an incoming authoritative view.
+local checkpoint, owners = {}, {}
+for i = 0, 7 do
+    checkpoint[tostring(i)], owners[i] = i, i + 1
+end
+local resume = factory({
+    rooms_heads = function()
+        return checkpoint
+    end,
+    input_assign = function(index, controller)
+        return owners[index] == controller
+    end,
+    players_spawn = function(kind, controller)
+        assert(kind == controller and controller > 8)
+        checkpoint[tostring(controller - 1)] = controller - 1
+        owners[controller - 1] = controller
+        return controller - 1
+    end,
+    player_owner = function(p)
+        return p
+    end,
+}, function(index)
+    return owners[index]
+end)
+local expanded = { players = 10, hosting = 1, character8 = 9, character9 = 10 }
+assert(not pcall(resume, expanded, true, true), "Missing authoritative inventory was fabricated")
+expanded.hosting = 0
+resume(expanded, true, true)
+resume(expanded, true)
+assert(owners[8] == 9 and owners[9] == 10)
 print("PASS fresh party, companion indices, restored physical IDs and invalid owners")

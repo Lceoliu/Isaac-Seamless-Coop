@@ -1008,3 +1008,79 @@ accept(20.095, 2, 3.3, 100)
 close(render(20.095), 9.5, "Receipt jitter changed the authority timeline")
 close(render(20.3), 13.3, "Old views extrapolated past the bounded horizon")
 print("PASS shared capture clock and bounded projectile extrapolation")
+
+-- A host draw reads the authoritative pose, but may only change the live
+-- SpriteOffset vector until the end of that draw. Model its alias semantics.
+do
+    local off = Vector(4, -6)
+    local function yes()
+        return true
+    end
+    local function no()
+        return false
+    end
+    local body = setmetatable({
+        Visible = true,
+        ControlsEnabled = true,
+        Size = 10,
+        Friction = 1,
+        IsDead = no,
+        IsCoopGhost = no,
+        AreControlsEnabled = yes,
+        IsExtraAnimationFinished = yes,
+        Position = Vector(100, 42),
+        Velocity = Vector(2, 0),
+    }, {
+        __index = { SpriteOffset = off },
+        __newindex = function(_, key, value)
+            assert(key == "SpriteOffset")
+            off.X, off.Y = value.X, value.Y
+        end,
+    })
+    local api = {
+        rooms_heads = function()
+            return { ["0"] = 2 }
+        end,
+        rooms_with_player = function(slot, fn)
+            assert(slot == 0)
+            fn()
+            return true
+        end,
+    }
+    local blocked = false
+    local draw = makeMotion(api, {}, {
+        vector = Vector,
+        player = function(i)
+            assert(i == 2)
+            return body
+        end,
+        room = function()
+            return {}
+        end,
+        predictMovement = yes,
+        screen = function(at)
+            return Vector(math.floor(at.X / 2), at.Y)
+        end,
+        walkCollision = function()
+            return function(from, to)
+                return blocked and from or to
+            end
+        end,
+    }).hostView
+    local function check(expected)
+        draw(0)
+        assert(off.X == expected and off.Y == -6)
+        assert(body.Position.X == 100 and body.Velocity.X == 2)
+        draw()
+        assert(off.X == 4 and off.Y == -6, "host draw carried into simulation")
+    end
+    check(5)
+    check(5)
+    blocked = true
+    check(4)
+    blocked, body.ControlsEnabled = false, false
+    check(4)
+    body.ControlsEnabled, api.movement_prediction = true, false
+    check(4)
+    print("PASS host pose: one pixel, no drift, blocked/locked/disabled stay authoritative")
+end

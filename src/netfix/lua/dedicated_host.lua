@@ -478,7 +478,7 @@ end
 -- The seat of a player entity in the current room's scope. native.player_owner can answer -1
 -- inside damage callbacks (outer docs, run 20261203-185724), so compare with each seat's player.
 local function seatOf(player)
-    for seat = 0, (native.max_players or 8) - 1 do
+    for seat = 0, (native.max_players or 10) - 1 do
         local p = playerOf(seat)
         if p and GetPtrHash(p) == GetPtrHash(player) then
             return seat
@@ -513,7 +513,7 @@ end
 -- Item 10, pure: a player's seat from its owner (seat + 1; anything else = not assigned) or, without
 -- one, from the heads map; nil when neither says.
 function M.playerSeat(owner, headSeat)
-    local max = native.max_players or 8
+    local max = native.max_players or 10
     if math.type(owner) == "integer" and owner >= 1 and owner <= max then
         return owner - 1
     end
@@ -614,7 +614,7 @@ local function nameRejoined(connected)
     if not name then
         return
     end
-    for seat = 1, (native.max_players or 8) - 1 do
+    for seat = 1, (native.max_players or 10) - 1 do
         local bit = 1 << seat
         if
             connected & bit ~= 0
@@ -694,7 +694,7 @@ local function observeLobby(status, entered)
                 named = named | (1 << seat)
             end
         end
-        for seat = (status.players or 0), (native.max_players or 8) - 1 do
+        for seat = (status.players or 0), (native.max_players or 10) - 1 do
             lobby.sentBySeat[seat], lobby.nameBySeat[seat] = nil, nil
         end
     end

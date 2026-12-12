@@ -69,7 +69,7 @@ struct CaptureSink final : Sink {
 
 void switchesAndCaps() {
     SwitchGuard guard(0);
-    require(features.size() == 15, "Unexpected feature catalog size");
+    require(features.size() == 16, "Unexpected feature catalog size");
     require(findFeature("wan_transport") == Feature::wanTransport, "Missing wan_transport");
     require(findFeature("fast_publish") == Feature::fastPublish, "Missing fast_publish");
     require(findFeature("dedicated_isolation") == Feature::dedicatedIsolation, "Missing dedicated_isolation");

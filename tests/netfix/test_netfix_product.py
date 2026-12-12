@@ -43,7 +43,7 @@ def test_notice_repeats_the_required_notice():
 def test_shipped_switches_are_measured_ones_only():
     # netfix/netfix.product.ini: channel, victim_hits and victim_contact on, plus the display-only
     # switch ui (our menu screens) and the two local guards of the join path (steam_invites,
-    # session_guard); nothing else local-only, nothing server-only.
+    # session_guard) and late sampling of the local host's held controls; nothing server-only.
     source = (ROOT / "netfix/netfix.product.ini").read_text(encoding="utf-8")
     pairs = dict(re.findall(r"^([a-z_]+) = (true|false)$", source, re.MULTILINE))
     assert pairs == {
@@ -54,6 +54,7 @@ def test_shipped_switches_are_measured_ones_only():
         "steam_invites": "true",
         "session_guard": "true",
         "steam_ice": "true",
+        "host_half_input": "true",
     }
 
 

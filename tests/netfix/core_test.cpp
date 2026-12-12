@@ -416,12 +416,12 @@ void markColors() {
     constexpr std::uint32_t upstream[] = {0xff4b4bf0u, 0xffffa656u, 0xff42dbf9u, 0xff70e25eu};
     for (unsigned i = 0; i < 4; ++i)
         expect(u::dotColor(i, 1.0f) == upstream[i], "upstream colour " + std::to_string(i));
-    for (unsigned i = 0; i < 8; ++i)
-        for (unsigned j = i + 1; j < 8; ++j)
+    for (unsigned i = 0; i < 10; ++i)
+        for (unsigned j = i + 1; j < 10; ++j)
             expect((u::dotColor(i, 1) & 0xffffffu) != (u::dotColor(j, 1) & 0xffffffu),
                    "distinct colours");
-    for (unsigned i = 8; i < 32; ++i)
-        expect(u::dotColor(i, 1) == u::dotColor(i % 8, 1), "wraps");
+    for (unsigned i = 10; i < 32; ++i)
+        expect(u::dotColor(i, 1) == u::dotColor(i % 10, 1), "wraps");
     expect((u::dotColor(0, 0.5f) >> 24) == 127 && (u::dotColor(0, 2) >> 24) == 255 &&
                (u::dotColor(0, -1) >> 24) == 0,
            "alpha");
@@ -736,7 +736,7 @@ void channelFacade() {
     const auto payload = bytes("p");
     expect(send(guest, 1, 0xf0, payload, true, pair.now) == SendResult::badSlot &&
                send(host, 0, 0xf0, payload, true, pair.now) == SendResult::badSlot &&
-               send(host, 8, 0xf0, payload, true, pair.now) == SendResult::badSlot,
+               send(host, 10, 0xf0, payload, true, pair.now) == SendResult::badSlot,
            "a guest addressed another guest or the host addressed itself");
     expect(send(host, 2, 0xf0, payload, true, pair.now) == SendResult::inactive, "empty seat");
     expect(send(guest, 0, 0xf0, payload, true, pair.now) == SendResult::queued, "guest to host");

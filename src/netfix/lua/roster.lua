@@ -17,7 +17,7 @@
 local native = _IsaacLan
 local netfix = native and native.netfix
 local M = {}
-local MAX = (native and native.max_players) or 8
+local MAX = (native and native.max_players) or 10
 M.MAX = MAX
 -- Per-seat fields of the session status (src/runtime/session.cpp net_poll: name .. seat), moved to
 -- their display positions by M.view. tests/netfix/test_netfix_wraps.py keeps this list complete.

@@ -13,6 +13,7 @@ local Key = {
     right = 39,
     down = 40,
     del = 81, -- Q
+    shoulder = 69, -- menuRightShoulder, shared with the character swap binding
 }
 
 local INK = KColor(0.21, 0.16, 0.14, 1)
@@ -26,18 +27,18 @@ local LIST_VISIBLE = 4
 
 local state = {
     loaded = false,
-    view = "home", -- "home" | "friends" | "servers" | "more"
+    view = "home", -- "home" | "friends" | "servers" | "roomcode" | "more"
     col = 1, -- 1 = primary/left column, 2 = right list column
     sel = 1,
     listSel = 1,
     scroll = 0,
-    modal = nil, -- nil | "direct" | "add_server" | "mods"
+    modal = nil, -- direct / add_server / remove_server / room_code / code_pad / mods
     modalSel = 1,
-    editing = nil, -- nil | "direct" | "add_addr" | "add_name"
+    editing = nil, -- active native text field, never the on-screen code pad
     address = "",
     serverName = "",
     errorText = "",
-    lang = "zh",
+    lang = "auto",
     ping = true,
     servers = {},
     mods = {},
@@ -70,15 +71,8 @@ local function splitLines(raw)
     return out
 end
 
-local function defaultLanguage()
-    if _G.Options and _G.Options.Language == "en" then
-        return "en"
-    end
-    return "zh"
-end
-
 local function tr(zh, en)
-    return state.lang == "en" and en or zh
+    return M.language() == "en" and en or zh
 end
 
 local function ensureLoaded()
@@ -86,12 +80,13 @@ local function ensureLoaded()
         return
     end
     state.loaded = true
-    state.lang = defaultLanguage()
     local cfg = netfixCfg()
     if not cfg.online_file then
         return
     end
-    if cfg.last_server then state.lastAddr, state.lastName = cfg.last_server() end
+    if cfg.last_server then
+        state.lastAddr, state.lastName = cfg.last_server()
+    end
     local prefs = cfg.online_file("prefs")
     for _, line in ipairs(splitLines(prefs)) do
         local k, v = line:match("^([^=]+)=(.*)$")
@@ -118,6 +113,15 @@ local function ensureLoaded()
     state.servers = servers
 end
 
+function M.language(gameLanguage)
+    ensureLoaded()
+    if state.lang ~= "auto" then
+        return state.lang
+    end
+    local language = gameLanguage or (Options and Options.Language)
+    return language == "zh" and "zh" or "en"
+end
+
 local function savePrefs()
     local cfg = netfixCfg()
     if not cfg.online_file then
@@ -136,7 +140,10 @@ local function saveServers()
     end
     local lines = {}
     for _, srv in ipairs(state.servers) do
-        lines[#lines + 1] = table.concat({ srv.name ~= "" and srv.name or srv.address, srv.address, srv.mode or "" }, "\t")
+        lines[#lines + 1] = table.concat(
+            { srv.name ~= "" and srv.name or srv.address, srv.address, srv.mode or "" },
+            "\t"
+        )
     end
     cfg.online_file("servers", table.concat(lines, "\n"))
 end
@@ -153,7 +160,10 @@ local function beginText(field, value)
     state.editing = field
     local n = native()
     if n.menu_text_begin then
-        n.menu_text_begin(value or "", (field == "add_name" or field == "room_code") and "label" or "ip")
+        n.menu_text_begin(
+            value or "",
+            (field == "add_name" or field == "room_code") and "label" or "ip"
+        )
     end
 end
 
@@ -217,9 +227,11 @@ function M.open()
     state.col = 1
     state.sel = 1
     state.listSel = 1
+    state.roomId = nil
     state.scroll = 0
     state.modal = nil
     state.modalSel = 1
+    state.pad = false
     state.errorText = ""
 end
 
@@ -380,6 +392,7 @@ local function openView(viewName, status)
     state.col = 1
     state.sel = 1
     state.listSel = 1
+    state.roomId = nil
     state.scroll = 0
     state.errorText = ""
     if viewName == "more" then
@@ -387,6 +400,25 @@ local function openView(viewName, status)
     end
     if viewName == "friends" and status and status.steamAvailable and not status.steamBusy then
         runCommand("steam_browse")
+    end
+end
+
+local function editCode(code, pad)
+    state.pad = pad
+    state.modal, state.modalSel = pad and "code_pad" or "room_code", 1
+    state.roomCode, state.errorText = code, ""
+    if not pad then
+        beginText("room_code", code)
+    end
+end
+
+function M.returnToCode(code, edit)
+    local pad = state.pad
+    M.open()
+    openView("roomcode")
+    state.sel = code == "" and 1 or pad and 3 or 2
+    if edit then
+        editCode(code, pad)
     end
 end
 
@@ -431,7 +463,10 @@ local function renderActionList(
         local col = enabled and (row.color or INK) or INK_DIM
         text(row.label, labelX, y, 12, col, maxWidth)
         local hitRow = clicked and hit(labelX - 14, y - 2, maxWidth + 20, gap - 2)
-        local keyRow = active and state.sel == i and (key == Key.enter or key == Key.space)
+        local keyRow = not clicked
+            and active
+            and state.sel == i
+            and (key == Key.enter or key == Key.space)
         if enabled and (hitRow or keyRow) then
             if onFocus then
                 onFocus()
@@ -448,12 +483,19 @@ end
 local function drawFormItems(items, assets, origin, text, hit, key, clicked, moved)
     local firstButton = #items - 1
     local sel = state.modalSel
-    if key == Key.up then sel = sel - 1
-    elseif key == Key.down then sel = sel + 1
-    elseif sel >= firstButton and key == Key.left then sel = firstButton
-    elseif sel >= firstButton and key == Key.right then sel = #items end
+    if key == Key.up then
+        sel = sel - 1
+    elseif key == Key.down then
+        sel = sel + 1
+    elseif sel >= firstButton and key == Key.left then
+        sel = firstButton
+    elseif sel >= firstButton and key == Key.right then
+        sel = #items
+    end
     sel = clampSelection(#items, sel)
-    if sel ~= state.modalSel and state.editing then endText() end
+    if sel ~= state.modalSel and state.editing then
+        endText()
+    end
     state.modalSel = sel
     for i, item in ipairs(items) do
         local button = i >= firstButton
@@ -462,50 +504,209 @@ local function drawFormItems(items, assets, origin, text, hit, key, clicked, mov
         local width = button and 65 or 164
         local over = hit(x - 14, y - 2, width + 10, 18)
         if (moved or clicked) and over then
-            if state.modalSel ~= i and state.editing then endText() end
+            if state.modalSel ~= i and state.editing then
+                endText()
+            end
             state.modalSel = i
         end
-        if state.modalSel == i then assets.pointer(origin, x - 12, y + 4) end
+        if state.modalSel == i then
+            assets.pointer(origin, x - 12, y + 4)
+        end
         text(item.label, x, y, 12, item.color or INK, width)
-        if (clicked and over) or (state.modalSel == i and (key == Key.enter or key == Key.space)) then
+        if
+            (clicked and over)
+            or (not clicked and state.modalSel == i and (key == Key.enter or key == Key.space))
+        then
             item.action()
             return
         end
     end
 end
 
-local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, typed, endpoint)
-    drawPaperModal(origin)
-    if state.modal == "room_code" then
-        if state.editing and typed ~= nil then state.roomCode = typed:upper():gsub("[%s%-]", "") end
-        local function join()
-            if #state.roomCode ~= 13 or not state.roomCode:match("^[A-Z2-7]+$") then
-                state.errorText = tr("请输入 13 位房间码", "Enter the 13-character code")
-            elseif runCommand("room_join", "0:" .. state.roomCode) then
-                endText(); state.modal=nil; ui.page="lan"
+local CODE_LENGTH = 13
+local CODE_KEYS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+local function joinCode(ui)
+    if #state.roomCode ~= CODE_LENGTH or not state.roomCode:match("^[A-Z2-7]+$") then
+        state.errorText = tr("请输入 13 位房间码（A-Z、2-7）", "13 characters: A-Z, 2-7")
+    elseif runCommand("room_join", "0:" .. state.roomCode) then
+        endText()
+        state.modal, ui.page = nil, "lan"
+    end
+end
+
+-- Use the same menu actions as the lobby. Opening a native text field here
+-- would consume the directional inputs needed to navigate the letter grid.
+local function codePad(ui, assets, origin, text, hit, key, clicked, moved)
+    assets.panel(origin, true)
+    centeredText(assets, text, tr("输入房间码", "Room Code"), 238, 53, 16, INK, 158)
+    centeredText(
+        assets,
+        text,
+        state.roomCode .. string.rep("_", CODE_LENGTH - #state.roomCode),
+        238,
+        78,
+        12,
+        INK_GOOD,
+        158
+    )
+    local columns, count = 8, #CODE_KEYS
+    local erase, join, cancel = count + 1, count + 2, count + 3
+    local sel = state.modalSel
+    if key == Key.left or key == Key.right then
+        local row = (sel - 1) // columns * columns
+        local width = sel > count and 3 or columns
+        sel = row + (sel - row - 1 + (key == Key.left and -1 or 1)) % width + 1
+    elseif key == Key.up then
+        if sel > count then
+            sel = count - columns + 1 + (sel - erase) * 3
+        elseif sel <= columns then
+            sel = erase + (sel - 1) // 3
+        else
+            sel = sel - columns
+        end
+    elseif key == Key.down then
+        if sel > count then
+            sel = 1 + (sel - erase) * 3
+        elseif sel > count - columns then
+            sel = erase + (sel - count + columns - 1) // 3
+        else
+            sel = sel + columns
+        end
+    end
+    local actions = { tr("退格", "Erase"), tr("加入", "Join"), tr("取消", "Back") }
+    for i = 1, cancel do
+        local button = i > count
+        local x = button and 184 + (i - erase) * 54 or 172 + (i - 1) % columns * 19
+        local y = button and 181 or 101 + (i - 1) // columns * 18
+        local over = hit(x - (button and 26 or 9), y - 2, button and 52 or 18, 17)
+        if over and (clicked or moved) then
+            sel = i
+        end
+        local label = button and actions[i - count] or CODE_KEYS:sub(i, i)
+        local color = i == join and #state.roomCode < CODE_LENGTH and INK_DIM or INK
+        centeredText(
+            assets,
+            text,
+            label,
+            x,
+            y,
+            12,
+            sel == i and INK_GOOD or color,
+            button and 42 or 12
+        )
+        if sel == i then
+            assets.pointer(origin, x - (button and 23 or 9), y + 5)
+            if (clicked and over) or (not clicked and key == Key.enter) then
+                state.errorText = ""
+                if i == cancel then
+                    M.back()
+                elseif i == erase then
+                    state.roomCode = state.roomCode:sub(1, -2)
+                elseif i == join then
+                    joinCode(ui)
+                elseif #state.roomCode < CODE_LENGTH then
+                    state.roomCode = state.roomCode .. label
+                    if #state.roomCode == CODE_LENGTH then
+                        sel = join
+                    end
+                end
+                state.modalSel = sel
+                return
             end
         end
-        if state.editing and key == Key.enter then join(); key=0; if not state.modal then return true end end
-        centeredText(assets, text, tr("输入房间码","Room Code"),240,84,16,INK,176)
-        local items={
-            {y=110,label=state.roomCode~="" and state.roomCode or tr("输入或粘贴","Type or paste"),action=function() beginText("room_code",state.roomCode) end},
-            {label=tr("加入","Join"),action=join},
-            {label=tr("取消","Cancel"),action=M.back}}
-        if state.errorText~="" then centeredText(assets,text,state.errorText,240,131,10,INK_ERR,175) end
-        drawFormItems(items,assets,origin,text,hit,key,clicked,moved)
+    end
+    state.modalSel = sel
+    if state.errorText ~= "" then
+        centeredText(assets, text, state.errorText, 238, 204, 10, INK_ERR, 154)
+    end
+end
+
+local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, typed, endpoint)
+    if state.modal == "code_pad" then
+        codePad(ui, assets, origin, text, hit, key, clicked, moved)
+        return true
+    end
+    drawPaperModal(origin)
+    if state.modal == "remove_server" then
+        local server = state.servers[state.removeIndex]
+        centeredText(assets, text, tr("移除收藏？", "Remove server?"), 240, 84, 16, INK, 172)
+        centeredText(
+            assets,
+            text,
+            server.name ~= "" and server.name or server.address,
+            240,
+            112,
+            12,
+            INK,
+            172
+        )
+        drawFormItems({
+            { label = tr("取消", "Cancel"), action = M.back },
+            {
+                label = tr("移除", "Remove"),
+                color = INK_ERR,
+                action = function()
+                    table.remove(state.servers, state.removeIndex)
+                    saveServers()
+                    state.listSel = math.max(1, math.min(state.listSel, #state.servers))
+                    M.back()
+                end,
+            },
+        }, assets, origin, text, hit, key, clicked, moved)
+        return true
+    end
+    if state.modal == "room_code" then
+        if state.editing and typed ~= nil then
+            local code = typed:upper():gsub("[%s%-]", "")
+            if code ~= state.roomCode then
+                state.errorText = ""
+            end
+            state.roomCode = code
+        end
+        local function join()
+            joinCode(ui)
+        end
+        if state.editing and key == Key.enter and not clicked then
+            join()
+            key = 0
+            if not state.modal then
+                return true
+            end
+        end
+        centeredText(assets, text, tr("输入房间码", "Room Code"), 240, 84, 16, INK, 176)
+        local items = {
+            {
+                y = 110,
+                label = state.roomCode ~= "" and state.roomCode
+                    or tr("输入或粘贴", "Type or paste"),
+                action = function()
+                    beginText("room_code", state.roomCode)
+                end,
+            },
+            { label = tr("加入", "Join"), action = join },
+            { label = tr("取消", "Cancel"), action = M.back },
+        }
+        if state.errorText ~= "" then
+            centeredText(assets, text, state.errorText, 240, 131, 10, INK_ERR, 175)
+        end
+        drawFormItems(items, assets, origin, text, hit, key, clicked, moved)
         return true
     end
     if state.editing == "direct" and typed ~= nil then
-        if state.address ~= typed then state.errorText = "" end
+        if state.address ~= typed then
+            state.errorText = ""
+        end
         state.address = typed
     elseif state.editing == "add_addr" and typed ~= nil then
-        if state.address ~= typed then state.errorText = "" end
+        if state.address ~= typed then
+            state.errorText = ""
+        end
         state.address = typed
     elseif state.editing == "add_name" and typed ~= nil then
         state.serverName = typed
     end
 
-    if state.editing and key == Key.enter then
+    if state.editing and key == Key.enter and not clicked then
         if state.editing == "direct" then
             connectEndpoint(ui, endpoint, state.address)
         else
@@ -513,7 +714,9 @@ local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, t
             endText()
         end
         key = 0
-        if not state.modal then return true end
+        if not state.modal then
+            return true
+        end
     end
     if state.modal == "direct" then
         centeredText(
@@ -714,7 +917,6 @@ local function renderRightList(
     assets.panel(origin + Vector(240, 0), false)
     centeredText(assets, text, header, 350, 60, 16, INK, 140)
     if #rows == 0 then
-        centeredText(assets, text, tr("暂无条目", "None yet"), 350, 86, 10, INK_MUTED, 140)
         centeredText(assets, text, emptyTitle, 350, 118, 12, INK_MUTED, 144)
         centeredText(assets, text, emptyHint, 350, 136, 10, INK_MUTED, 144)
         return
@@ -722,14 +924,40 @@ local function renderRightList(
 
     state.listSel = clampSelection(#rows, state.listSel)
     local active = (state.col == 2)
+    -- A refreshed Steam list may reorder between navigation and confirmation.
+    -- A missing selection must never let this key press join a different room.
+    if active and state.roomId then
+        local current
+        for i, row in ipairs(rows) do
+            if row.id == state.roomId then
+                current = i
+                break
+            end
+        end
+        if current then
+            if current ~= state.listSel and clicked then
+                clicked, key = false, 0
+            end
+            state.listSel = current
+        else
+            key, clicked = 0, false
+            state.errorText =
+                tr("该房间已关闭，请重新选择", "Room closed. Choose another.")
+        end
+    end
     if active then
         if key == Key.up then
             state.listSel = clampSelection(#rows, state.listSel - 1)
+            state.errorText = ""
         elseif key == Key.down then
             state.listSel = clampSelection(#rows, state.listSel + 1)
+            state.errorText = ""
         end
     end
     state.scroll = adjustScroll(state.listSel, state.scroll, #rows)
+    if active then
+        state.roomId = rows[state.listSel].id
+    end
 
     local startIdx = state.scroll + 1
     local endIdx = math.min(#rows, state.scroll + LIST_VISIBLE)
@@ -742,8 +970,12 @@ local function renderRightList(
         local slot = i - startIdx
         local y = y0 + slot * gap
         if moved and hit(276, y - 2, 149, gap - 2) then
+            if state.listSel ~= i then
+                state.errorText = ""
+            end
             state.col = 2
             state.listSel = i
+            state.roomId = row.id
         end
         if active and state.listSel == i then
             assets.pointer(origin, 274, y + 5)
@@ -752,21 +984,51 @@ local function renderRightList(
         text(row.title, 285, y, 12, lineColor, 134)
         text(row.subtitle, 285, y + 15, 10, row.subColor or INK_MUTED, 134)
         local rowClicked = clicked and hit(276, y - 2, 149, gap - 2)
-        local rowEnter = active and state.listSel == i and (key == Key.enter or key == Key.space)
+        local rowEnter = not clicked
+            and active
+            and state.listSel == i
+            and (key == Key.enter or key == Key.space)
         if row.enabled ~= false and (rowClicked or rowEnter) then
             onActivate(row)
             return
         end
-        if allowDelete and active and state.listSel == i and onDelete
-            and (key == Key.del or (Input and Input.IsButtonTriggered(Keyboard.KEY_Q, 0))) then
-            onDelete(row)
-            return
+        if allowDelete and active and state.listSel == i and row.savedIndex then
+            centeredText(
+                assets,
+                text,
+                tr("Q / RB 移除收藏", "Q / RB Remove"),
+                110,
+                194,
+                10,
+                INK_WARN,
+                136
+            )
+            if
+                key == Key.del
+                or key == Key.shoulder
+                or (clicked and hit(42, 191, 136, 16))
+                or (Input and Input.IsButtonTriggered(Keyboard.KEY_Q, 0))
+            then
+                onDelete(row)
+                return
+            end
         end
     end
-
 end
 
-local function renderPage(ui, status, assets, origin, text, hit, key, clicked, moved, typed, endpoint)
+local function renderPage(
+    ui,
+    status,
+    assets,
+    origin,
+    text,
+    hit,
+    key,
+    clicked,
+    moved,
+    typed,
+    endpoint
+)
     ensureLoaded()
     status = status or {}
     local cfg = netfixCfg()
@@ -816,7 +1078,12 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
             end,
         }
         if n.net_roomcode then
-            rows[#rows+1] = {label=tr("房间码联机","Room Code"), action=function() openView("roomcode", status) end}
+            rows[#rows + 1] = {
+                label = tr("房间码联机", "Room Code"),
+                action = function()
+                    openView("roomcode", status)
+                end,
+            }
         end
         rows[#rows + 1] = {
             label = tr("返回主菜单", "Back"),
@@ -857,17 +1124,67 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
     end
 
     if state.view == "roomcode" then
-        assets.panel(origin,true)
-        centeredText(assets,text,tr("房间码联机","Room Code"),238,56,16,INK,158)
-        local rows={
-            {label=tr("创建房间码","Create invite code"),action=function()
-                if runCommand("room_create","direct") then ui.page="lan" end end},
-            {label=tr("输入房间码","Join by code"),action=function()
-                state.modal="room_code";state.modalSel=1;state.roomCode="";state.errorText="";beginText("room_code","") end},
-            {label=tr("返回","Back"),action=M.back}}
-        renderActionList(rows,91,24,175,163,145,true,assets,origin,text,hit,key,clicked,moved)
-        centeredText(assets,text,tr("仅直连 · 与受邀玩家共享 IP","Direct only · Shares your IP"),238,178,10,INK_MUTED,158)
-        centeredText(assets,text,tr("连不上？请改用 Steam 好友房","No connection? Use Steam Friends"),238,200,10,INK_MUTED,158)
+        assets.panel(origin, true)
+        centeredText(assets, text, tr("房间码联机", "Room Code"), 238, 56, 16, INK, 158)
+        local rows = {
+            {
+                label = tr("创建房间码", "Create invite code"),
+                action = function()
+                    if runCommand("room_create", "direct") then
+                        ui.page = "lan"
+                    end
+                end,
+            },
+            {
+                label = tr("输入或粘贴房间码", "Type or paste code"),
+                action = function()
+                    editCode("", false)
+                end,
+            },
+            {
+                label = tr("手柄输入房间码", "Use code pad"),
+                action = function()
+                    editCode("", true)
+                end,
+            },
+            { label = tr("返回", "Back"), action = M.back },
+        }
+        renderActionList(
+            rows,
+            85,
+            21,
+            175,
+            163,
+            145,
+            true,
+            assets,
+            origin,
+            text,
+            hit,
+            key,
+            clicked,
+            moved
+        )
+        centeredText(
+            assets,
+            text,
+            tr("仅直连・与受邀玩家共享 IP", "Direct only・Shares your IP"),
+            238,
+            178,
+            10,
+            INK_MUTED,
+            158
+        )
+        centeredText(
+            assets,
+            text,
+            tr("连不上？请改用 Steam 好友房", "No connection? Use Steam Friends"),
+            238,
+            200,
+            10,
+            INK_MUTED,
+            158
+        )
         return true
     end
     if state.view == "friends" then
@@ -885,7 +1202,7 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
         local routeText, routeColor = M.routingHint(status)
         centeredText(assets, text, routeText, 110, 198, 10, routeColor, 150)
 
-        local rawRooms = n.net_steam_list and n.net_steam_list() or {}
+        local rawRooms = status.steamAvailable and n.net_steam_list and n.net_steam_list() or {}
         local sorted = M.sortRooms(rawRooms)
         local roomRows = {}
         for _, room in ipairs(sorted) do
@@ -893,7 +1210,11 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
             local prefix = room.friendHost and tr("[好友] ", "[Friend] ") or ""
             local pingText = type(room.pingMs) == "number" and (room.pingMs .. " ms")
                 or tr("测速中", "pinging")
-            local sub = (room.players or 1) .. "/" .. (room.limit or 8) .. " ・ " .. pingText
+            local sub = (room.players or 1)
+                .. "/"
+                .. (room.limit or n.max_players)
+                .. " ・ "
+                .. (joinable and pingText or tr("已满", "Full"))
             if room.mode and room.mode ~= "" then
                 sub = sub .. " ・ " .. tostring(room.mode)
             end
@@ -909,7 +1230,11 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
         end
 
         if #roomRows == 0 then
+            if state.col == 2 then
+                key, clicked, state.sel = 0, false, 2
+            end
             state.col = 1
+            state.roomId = nil
         elseif key == Key.right or (state.col == 1 and key == Key.tab) then
             state.col = 2
             key = 0
@@ -918,12 +1243,30 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
             key = 0
         end
 
+        local emptyTitle, emptyHint, refreshError
+        if not status.steamAvailable then
+            emptyTitle, emptyHint =
+                tr("Steam 未就绪", "Steam unavailable"),
+                tr("启动 Steam 后重试", "Launch Steam and retry")
+        elseif status.steamBusy then
+            emptyTitle, emptyHint = tr("正在刷新…", "Refreshing…"), ""
+        elseif (status.steamError or "") ~= "" then
+            refreshError = tr("刷新失败，请重试", "Refresh failed. Retry.")
+            emptyTitle, emptyHint =
+                tr("无法获取房间列表", "Could not load rooms"),
+                tr("请重新刷新", "Try refreshing")
+        else
+            emptyTitle = tr("暂无可加入的好友房间", "No joinable rooms found")
+            emptyHint = tr("可点左侧创建房间或刷新", "Create a room or refresh")
+        end
         local actions = {
             {
                 label = tr("创建好友房间", "Create Room"),
                 enabled = status.steamAvailable == true and not status.steamBusy,
                 action = function()
-                    if runCommand("steam_create") then ui.page = "steam" end
+                    if runCommand("steam_create") then
+                        ui.page = "steam"
+                    end
                 end,
             },
             {
@@ -964,7 +1307,8 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
         centeredText(
             assets,
             text,
-            tr("左右键切换列表", "Left/Right switch column"),
+            (#roomRows > 0 and refreshError)
+                or tr("左右键切换列表", "Left/Right switch column"),
             110,
             180,
             10,
@@ -975,12 +1319,8 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
         renderRightList(
             roomRows,
             tr("可加入房间", "Joinable Rooms"),
-            status.steamAvailable
-                    and tr("暂无可加入的好友房间", "No joinable rooms found")
-                or tr("Steam 未就绪", "Steam unavailable"),
-            status.steamAvailable
-                    and tr("可点左侧创建房间或刷新", "Create a room or refresh")
-                or tr("请在桌面启动 Steam 后重试", "Launch Steam and retry"),
+            emptyTitle,
+            emptyHint,
             false,
             assets,
             origin,
@@ -990,7 +1330,9 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
             clicked,
             moved,
             function(row)
-                if runCommand("steam_join", row.id) then ui.page = "steam" end
+                if runCommand("steam_join", row.id) then
+                    ui.page = "steam"
+                end
             end
         )
         return true
@@ -1008,9 +1350,7 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
                 address = entry.address,
                 savedIndex = entry.savedIndex,
                 title = tag .. entry.name,
-                subtitle = entry.savedIndex
-                        and (entry.address .. tr(" ・ Q 删除", " ・ Q delete"))
-                    or entry.address,
+                subtitle = entry.address,
                 subColor = INK_MUTED,
             }
         end
@@ -1056,7 +1396,9 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
             {
                 label = tr("本地建房", "Host Local"),
                 action = function()
-                    if runCommand("host", ui.port) then ui.page = "lan" end
+                    if runCommand("host", ui.port) then
+                        ui.page = "lan"
+                    end
                 end,
             },
             {
@@ -1104,11 +1446,7 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
                 connectEndpoint(ui, endpoint, row.address)
             end,
             function(row)
-                if row.savedIndex then
-                    table.remove(state.servers, row.savedIndex)
-                    saveServers()
-                    state.listSel = math.max(1, math.min(state.listSel, #state.servers))
-                end
+                state.modal, state.modalSel, state.removeIndex = "remove_server", 1, row.savedIndex
             end
         )
         return true
@@ -1123,9 +1461,10 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
     local mods = state.mods
     local rows = {
         {
-            label = tr("语言：中文", "Language: English"),
+            label = state.lang == "auto" and tr("语言：跟随游戏", "Language: Auto")
+                or tr("语言：中文", "Language: English"),
             action = function()
-                state.lang = state.lang == "en" and "zh" or "en"
+                state.lang = ({ auto = "zh", zh = "en", en = "auto" })[state.lang]
                 savePrefs()
             end,
         },
@@ -1184,9 +1523,9 @@ local function renderPage(ui, status, assets, origin, text, hit, key, clicked, m
     return keep
 end
 
-
 function M.render(ui, status, assets, origin, text, hit, key, clicked, moved, typed, endpoint)
-    local keep = renderPage(ui, status, assets, origin, text, hit, key, clicked, moved, typed, endpoint)
+    local keep =
+        renderPage(ui, status, assets, origin, text, hit, key, clicked, moved, typed, endpoint)
     if keep and not state.modal and state.errorText ~= "" then
         centeredText(assets, text, state.errorText, 240, 220, 10, INK_ERR, 280)
     end

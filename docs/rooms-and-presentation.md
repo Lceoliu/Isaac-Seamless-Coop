@@ -27,7 +27,11 @@
 
 ## 本机视图与 HUD
 
-多人 LAN 会话中的角色沿用原版联机描边，颜色固定对应 P1 红、P2 蓝、P3 黄、P4 绿。颜色跟随控制器所属玩家，不随本机 HUD 排序、角色身体替换或分房变化；同一玩家的双角色共用颜色。描边随原生身体、头部与装扮绘制，保留可见性、受击闪烁和正常染色，不额外显示编号。表现策略见 [player_outlines.h](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/src/presentation/player_outlines.h)，绘制边界见[原生轮廓能力](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/docs/native-backend.md#玩家轮廓)。
+多人游戏沿用原版联机描边，在身体、头部和装扮的轮廓上提高分色与发光强度，不改变角色本身的染色、透明度和受击闪烁。P1 红、P2 蓝、P3 黄、P4 绿，其余席位各有独立颜色。颜色与编号跟随可见玩家，不随本机 HUD 排序、角色身体替换或分房变化。专服隐藏时第一位客机为 P1。同一玩家的双角色共用颜色，仅主身体头顶标出编号；其他房间、维度、隐藏或断开的玩家不显示头顶编号。表现策略见 [player_outlines.h](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/src/presentation/player_outlines.h)，绘制边界见[原生轮廓能力](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/docs/native-backend.md#玩家轮廓)。
+
+长按 Tab 或地图键 250 毫秒打开[队伍名册](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/src/netfix/lua/ui.lua)，松开收起。名册避开原版地图，不消费地图按键、聊天补全或表情轮盘输入。每行显示网络延迟信号、原版合作模式头像、玩家编号及本机缓存的公开显示名；没有显示名时以编号和角色名识别，长名称按字体宽度截短。专服席位不占行。
+
+信号表示该席位到房主的网络往返延迟，不是操作同步耗时。60 毫秒及以下为四格，61–120 为三格，121–200 为两格，超过 200 为一格；没有有效样本时显示灰格。名册只使用已有会话数据和本机名称缓存，不发送查询，不同步显示名或绘制状态。
 
 角色不透明度是本机显示偏好，由 [player_opacity.lua](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/src/bridge/presentation/player_opacity.lua) 持有其他玩家默认值及按槽位覆盖。原生后端只在本机房间绘制期间借用角色与精灵名单，对身体、装扮与描边的最终绘制 Alpha 乘以同一个倍率，并将所属玩家的倍率提供给原版泪弹／激光绘制分支。弹幕归属沿用原生查询，颜色的临时处理与恢复留在绘制期间，不进入权威采集。会话结束清除临时偏好，房间、楼层与角色身体变化重新按归属应用。配置和命令见[聊天与控制台](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/docs/chat-console.md)，原生范围见[玩家不透明度](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/docs/native-backend.md#玩家不透明度)。
 
@@ -36,7 +40,7 @@
 | 内容 | 归属 |
 | --- | --- |
 | 背景、镜头和地图焦点 | 本机角色所在房间 |
-| 血量、主动道具、饰品、口袋栏 | 四人及以下显示队伍 HUD。五至八人在线时各端只显示本机玩家及其双角色，队友百宝袋的材料预览随队友面板隐藏。各端的 Mod 可按身体所属玩家隐藏组件或接管对应栏位的绘制，见[显示接口](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/docs/mod-api-reference.md#联机-hud-与大厅设置) |
+| 血量、主动道具、饰品、口袋栏 | 四人及以下显示队伍 HUD。五至十人在线时各端只显示本机玩家及其双角色，队友百宝袋的材料预览随队友面板隐藏。各端的 Mod 可按身体所属玩家隐藏组件或接管对应栏位的绘制，见[显示接口](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/docs/mod-api-reference.md#联机-hud-与大厅设置) |
 | 属性栏、道具列表、拾取提示 | 本机控制器角色 |
 | Ping／同步 | 跟随可见的在线客机面板，格式为 `Ping 50 ms / 同步 84 ms`。未测得或过期显示 `—`，房主自身不显示 |
 | 地图和菜单动作 | 本机物理输入 |
@@ -48,6 +52,8 @@ HUD 坐标由具名后端读取，Lua 表现组件只接收身份与位置，不
 角色聊天气泡在房间画面之后绘制；世界位置转换到屏幕后，按本机房间的镜像状态反射横坐标，文字和表情保持正向。
 
 ## 移动预测与镜头
+
+普通房主的本机主身体在绘制时预览接下来一个原生半步。根据权威速度与摩擦计算位移，最多 3 个世界单位，沿用客机步行碰撞与角色、房间限制。对起点和目标分别投影，仅把像素差加入当次绘制的 `SpriteOffset`；绘制后恢复原偏移。每帧重新取权威姿态，不积累预测轨迹，不修改位置、速度、输入序列、命中、拾取或世界发布。暂停、过场、控制锁定、死亡、幽灵、隐藏身体及无人专服不预览。关闭本机 `movement_prediction` 保留半帧输入但禁用预览；关闭 `host_half_input` 则两者均停用。
 
 客机可在游戏目录的 `isaac-lan/config.ini` 中将 `[players]` 段的 `movement_prediction` 设为 `false`，重启游戏生效。默认值为 `true`。关闭后，本机角色行走时显示房主最近确认的位置和步行动画。镜头跟随角色的显示位置，被举起的身体和挂载武器跟随持有者。各客机独立选择，移动输入照常发送，攻击预测和过门淡入仍生效。
 

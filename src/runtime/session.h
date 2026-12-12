@@ -43,6 +43,7 @@ bool startingPartyHasCharacter(int kind);
 bool ending();
 bool steadyDedicatedHostScene();
 void present();
+void finishPresent();
 void refreshAutomation(std::uint32_t renderFrame);
 void pollLocalConsole();
 void beginStage(bool same, int animation, unsigned restart = 0, unsigned cinematic = 0,

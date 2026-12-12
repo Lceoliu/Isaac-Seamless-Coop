@@ -2,7 +2,7 @@ return function(deps)
     local party = deps.party
     local slots, maximum = party.capacity, 100
     local overrides, others, applied = {}, deps.default, nil
-    local help = "/opacity 1p～8p 0～100：玩家不透明度\n"
+    local help = "/opacity 1p～10p 0～100：玩家不透明度\n"
         .. "/opacity others 0～100：其他玩家不透明度\n"
         .. "/opacity reset：恢复配置默认值"
     local function step()

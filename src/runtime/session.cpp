@@ -1,4 +1,5 @@
 #include "net/roomcode_route.h"
+#include "presentation/chat_input.h"
 #include "engine/item_effects.h"
 #include "engine/lua_api.h"
 #include "runtime/session.h"
@@ -34,6 +35,7 @@
 // netfix-seam:end S09
 // netfix-seam:begin S196 host_perf: host runtime performance policies
 #include "core/netfix/host_perf.h"
+#include "core/netfix/features.h"
 // netfix-seam:end S196
 #include <cstring>
 #include <filesystem>
@@ -277,7 +279,7 @@ void completionAward(unsigned slot, unsigned counter, unsigned achievement) {
     if (!saves.localProgress || !view.gated || !session || !session->isHost() ||
         slot >= session->players() || !(session->connectedMask() & (1u << slot)))
         return;
-    const auto owner = static_cast<std::uint8_t>(1u << slot);
+    const auto owner = static_cast<party::SeatMask>(1u << slot);
     if (counter && counter < saves.earnedProgress.counters.size() &&
         backend::progressBitCounters()[counter])
         saves.earnedProgress.counters[counter] |= owner;
@@ -342,6 +344,7 @@ bool sessionCommand(lan::Command command) {
     return true;
 }
 std::uint32_t nextTick = 0, currentTick = 0;
+InputClock::time_point consumedAt{}, simulationEndedAt{}, halfBeganAt{};
 std::array<std::uint32_t, lan::maxPlayers> consumedInputSequences{};
 struct StateCost {
     unsigned samples = 0;
@@ -497,7 +500,9 @@ void publishState() {
     // only the roster already applied to this game state; a new guest gets its
     // first view after setConnected has restored the actor and room.
     const auto simulatedMask = rooms::connected();
-    const bool immediate = lowLatencyDedicatedHost();
+    // Capture stays on the game thread. Publish each completed immutable view
+    // to the worker immediately, including while we capture the following seat.
+    const bool immediate = true;
     const bool measure = diagnostics::enabled();
     const auto batchStart = measure ? InputClock::now() : InputClock::time_point{};
     unsigned published = 0;
@@ -846,6 +851,8 @@ void updateOne(const backend::Call& original) {
     // Later polls can receive the next controls before this frame is sent.
     // Acknowledgements describe the controls used by this simulation step.
     consumedInputSequences = session->inputSequences();
+    if (diagnostics::enabled())
+        consumedAt = InputClock::now();
     // netfix-seam:begin S17 diagnostics: the inputs this logic tick consumes
     NETFIX_DIAG(inputConsumed(frame->tick, frame->players, consumedInputSequences));
     // netfix-seam:end S17
@@ -942,11 +949,21 @@ void updateOne(const backend::Call& original) {
     rooms::finishFrame();
     integrationCallback("_IsaacLanChallengeStep");
     view.pendingHalf = view.gated && !view.playingCinematic;
-    // This is the same native half-step used for the late-frame recovery
-    // above. Complete it after the full authoritative tick, without waiting
-    // for a presentation frame on the headless observer. halfAllowed prevents
-    // the later native callback from running the simulation a second time.
-    if (view.pendingHalf && lowLatencyDedicatedHost())
+    if (view.pendingHalf && diagnostics::enabled()) {
+        simulationEndedAt = InputClock::now();
+        diagnostics::sample(
+            "host.simulation",
+            std::chrono::duration<double, std::milli>(simulationEndedAt - consumedAt).count());
+    }
+    // Experimental player-host path: finish the native half exactly once.
+    // Keep normal interpolation on by default until local camera cadence is checked.
+    static const bool earlyPlayerHalf = [] {
+        const char* value = std::getenv("SC_EARLY_PLAYER_HALF");
+        return value && std::string_view(value) == "1";
+    }();
+    if (view.pendingHalf &&
+        (lowLatencyDedicatedHost() ||
+         (earlyPlayerHalf && !netfix::dedicated::enabled() && steadyDedicatedHostScene())))
         runHalf();
 }
 void update(const backend::Call& original) {
@@ -1134,6 +1151,25 @@ int roomInfo(lua_State* L) {
     const auto stats=session?session->routeLatency():lan::RouteLatencyWindow::Stats{};
     lua.pushInteger(L,stats.samples);lua.pushInteger(L,stats.p50);lua.pushInteger(L,stats.p95);
     return 5;
+}
+int menuPlayerName(lua_State* L) {
+    const auto slot = lua.checkInteger(L, 1);
+    std::string name;
+    if (session && session->onSteam() && party::validSlot(slot) &&
+        (session->connectedMask() & (1u << slot)))
+        name = steamRooms.cachedPlayerName(slot, session->slot(), session->accountSeats());
+    lua.pushLString(L, name.data(), name.size());
+    return 1;
+}
+int copyRoomCode(lua_State* L) {
+    std::size_t size = 0;
+    const auto text = lua.checkString(L, 1, &size);
+    const std::string_view code(text, size);
+    const auto carrier = roomCarrier.lock();
+    lua.pushBoolean(L, session && session->phase() == lan::Phase::lobby && carrier &&
+                           code.size() == 13 && carrier->label() == code &&
+                           chat_input::copyInvitation(code));
+    return 1;
 }
 int roomLabDrop(lua_State* L) {
     auto r=roomCarrier.lock();
@@ -2387,7 +2423,19 @@ bool steadyDedicatedHostScene() {
 std::uint32_t worldEpoch() {
     return view.floorEpoch;
 }
+void finishPresent() {
+    // Close the draw-only offset before the frontend or another native update.
+    if (session && session->isHost())
+        integrationCallback("_IsaacLanHostView");
+}
 void present() {
+    if (session && session->isHost()) {
+        if (netfix::switches().enabled(netfix::Feature::hostHalfInput) &&
+            !netfix::switches().enabled(netfix::Feature::dedicatedHost) &&
+            steadyDedicatedHostScene())
+            integrationCallback("_IsaacLanHostView", localViewSlot());
+        return;
+    }
     if (!replica() || !state || presentRef < 0 || session->phase() != lan::Phase::running ||
         !rooms::stateReady())
         return;
@@ -2555,6 +2603,12 @@ void roomLeaving() {
         integrationCallback("_IsaacLanRoomLeaving");
 }
 void halfStarted() {
+    if (view.pendingHalf && diagnostics::enabled()) {
+        halfBeganAt = InputClock::now();
+        diagnostics::sample(
+            "host.half_wait",
+            std::chrono::duration<double, std::milli>(halfBeganAt - simulationEndedAt).count());
+    }
     if (view.gated)
         input::finishUpdate();
 }
@@ -2615,6 +2669,10 @@ void halfCompleted() {
     if (!view.gated || !view.pendingHalf || view.playingEnding)
         return;
     view.pendingHalf = false;
+    if (diagnostics::enabled())
+        diagnostics::sample(
+            "host.half_work",
+            std::chrono::duration<double, std::milli>(InputClock::now() - halfBeganAt).count());
     if (session)
         session->completed(currentTick);
     if (session && session->isHost() && session->phase() == lan::Phase::running &&
@@ -2666,6 +2724,8 @@ bool bind(lua_State* L, HMODULE module, isaac::lua::Version version) {
     function("net_host", host);
     function("net_roomcode", roomOpen);
     function("net_roomcode_info", roomInfo);
+    function("menu_player_name", menuPlayerName);
+    function("menu_copy_roomcode", copyRoomCode);
     function("net_roomcode_lab_drop", roomLabDrop);
     function("net_join", join);
     function("net_poll", poll);

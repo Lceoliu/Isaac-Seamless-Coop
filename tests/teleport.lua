@@ -215,7 +215,7 @@ for _, text in ipairs({
     "/tp r 0 13",
     "/tp r 99999999999999999999 0",
     "/tp 0p",
-    "/tp 9p",
+    "/tp 11p",
     "/tp r 0x1 0",
     "/tp us extra",
 }) do

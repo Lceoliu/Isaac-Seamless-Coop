@@ -2062,7 +2062,8 @@ int syncLocations(lua_State* L) {
     const auto bytes = lua.checkString(L, 1, &size);
     try {
         lan::Reader r({reinterpret_cast<const std::uint8_t*>(bytes), size});
-        const auto mask = r.u8(), count = r.u8();
+        const auto mask = r.u16();
+        const auto count = r.u8();
         if (!runtime::replica() || count > lan::maxPlayers || !(mask & 1) ||
             mask > lan::allPlayersMask)
             throw std::runtime_error("Invalid replica roster");
@@ -2622,6 +2623,7 @@ void __attribute__((fastcall)) replicaEntityUpdate(void* entity, void*) {
     entityUpdates.at(entry)(entity);
 }
 bool interceptReplicaEntities(Room& room) {
+    const auto installed = entityUpdates.size();
     // Preserve room cleanup, doors and background updates, while the server
     // owns entity gameplay. Native containers and allocation remain untouched.
     for (std::size_t offset : {layout.entityList.firstArray, layout.entityList.renderArray,
@@ -2640,12 +2642,17 @@ bool interceptReplicaEntities(Room& room) {
             if (MH_CreateHook(reinterpret_cast<void*>(entry),
                               reinterpret_cast<void*>(replicaEntityUpdate),
                               reinterpret_cast<void**>(&original)) != MH_OK ||
-                MH_EnableHook(reinterpret_cast<void*>(entry)) != MH_OK) {
+                MH_QueueEnableHook(reinterpret_cast<void*>(entry)) != MH_OK) {
                 runtime::abort("Cannot isolate replica entity updates");
                 return false;
             }
             entityUpdates.emplace(entry, original);
         }
+    }
+    // Commit all newly encountered entity types before the native list is updated.
+    if (entityUpdates.size() != installed && MH_ApplyQueued() != MH_OK) {
+        runtime::abort("Cannot activate replica entity isolation");
+        return false;
     }
     return true;
 }

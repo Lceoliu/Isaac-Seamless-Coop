@@ -2,8 +2,9 @@
 -- invalidates votes after timeout or membership changes, even within one run.
 return function(deps)
     local Message = { vote = 1, state = 2 }
-    local wire = ">Bc32I4BB"
-    local wireSize, maxMembers = string.packsize(wire), 0xf
+    local wire = ">Bc32I4I2I2"
+    local capacity = (rawget(_G, "_IsaacLan") or {}).max_players or 10
+    local wireSize, maxMembers = string.packsize(wire), (1 << capacity) - 1
     local run, generation, members, votes, deadline = "", 1, 0, 0, nil
     local lastState, pendingRequest, committed = {}, false, false
     local duration = 20000

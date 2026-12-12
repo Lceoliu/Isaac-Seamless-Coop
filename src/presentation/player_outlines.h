@@ -8,16 +8,20 @@ struct PlayerOutlineColor {
     float red, green, blue;
 };
 // Original multiplayer palette: P1 red, P2 blue, P3 yellow, P4 green.
-// The renderer uses each channel as both a multiplier and an additive offset.
+// The renderer adds the same colour it multiplies by. Keep secondary channels
+// low enough to preserve the hue on white costumes while lifting the bright
+// channel on dark sprites. This does not change opacity or flash timing.
 inline constexpr std::array<PlayerOutlineColor, party::maxPlayers> playerOutlineColors{{
-    {112.f / 255, 12.f / 255, 12.f / 255},
-    {89.f / 255, 115.f / 255, 147.f / 255},
-    {158.f / 255, 150.f / 255, 0},
-    {63.f / 255, 94.f / 255, 47.f / 255},
-    {184.f / 255, 91.f / 255, 34.f / 255},
-    {112.f / 255, 68.f / 255, 150.f / 255},
-    {38.f / 255, 135.f / 255, 134.f / 255},
-    {168.f / 255, 80.f / 255, 123.f / 255},
+    {227.f / 255, 30.f / 255, 30.f / 255},
+    {40.f / 255, 103.f / 255, 235.f / 255},
+    {228.f / 255, 197.f / 255, 16.f / 255},
+    {42.f / 255, 207.f / 255, 60.f / 255},
+    {236.f / 255, 95.f / 255, 15.f / 255},
+    {141.f / 255, 57.f / 255, 231.f / 255},
+    {18.f / 255, 206.f / 255, 172.f / 255},
+    {232.f / 255, 54.f / 255, 142.f / 255},
+    {89.f / 255, 184.f / 255, 237.f / 255},
+    {231.f / 255, 133.f / 255, 88.f / 255},
 }};
 inline std::optional<unsigned> playerOutlineSlot(int slot, unsigned connected) {
     constexpr unsigned participants = (1u << playerOutlineColors.size()) - 1;

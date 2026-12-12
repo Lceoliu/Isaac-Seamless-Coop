@@ -222,6 +222,7 @@ for _, case in ipairs({
 end
 assert(#host.messages == unchangedHost and #other.messages == unchangedOther and #revivals == 4)
 assert(guest.parse("/rebirth 8P").target == 7)
+assert(guest.parse("/rebirth 10P").target == 9)
 assert(guest.parse("/c rebirth self").target == "self")
 assert(guest.parse("/c 复活 2p").kind == "native")
 for _, invalid in ipairs({
@@ -232,7 +233,7 @@ for _, invalid in ipairs({
     "/rebirth 自己",
     "/c rebirth 自己",
     "/rebirth 0",
-    "/rebirth 9P",
+    "/rebirth 11P",
     "/c rebirth 2p 3p",
     "/rebirth P2P",
 }) do
@@ -587,7 +588,7 @@ for _, text in ipairs({ "/opacity 1p 25", "/OPACITY others 0", "/opacity reset" 
     assert(reply.kind == "system" and not reply.bubble and reply.owner == 1)
     assert(reply.text:find("不透明度"))
 end
-assert(table.concat(opacityValues[1], ",") == "50,100,50,50,50,50,50,50")
+assert(table.concat(opacityValues[1], ",") == "50,100,50,50,50,50,50,50,50,50")
 assert(not opacityValues[0] and not opacityValues[2], "Opacity changed another peer's preferences")
 -- Feedback runs on the submitting machine only, including before readiness.
 for _, text in ipairs({ "/feedback 进房后卡住", "/FB 进房后卡住", "/feedback" }) do

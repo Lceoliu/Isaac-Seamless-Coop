@@ -255,6 +255,7 @@ hits.present = performance.wrap("present.hits", hits.present)
 state.filterInput = doorPresentation.filterInput
 local motionPresentation = component("presentation/motion")(native, actorsPresentation, {
     doors = doorPresentation,
+    screen = Isaac.WorldToScreen,
     walkCollision = modules["presentation/walk_collision"](
         Vector,
         GridCollisionClass,
@@ -283,6 +284,7 @@ local motionPresentation = component("presentation/motion")(native, actorsPresen
         return Game():GetRoom()
     end,
 })
+_IsaacLanHostView = motionPresentation.hostView
 local audioPresentation = assert(modules["presentation/audio"])(native, function()
     return SFXManager()
 end, SoundEffect.SOUND_MOM_VOX_EVILLAUGH)

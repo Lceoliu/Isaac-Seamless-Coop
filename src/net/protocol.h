@@ -17,13 +17,15 @@
 
 namespace isaac::lan {
 using RunRules = isaac::RunRules;
-constexpr std::uint16_t protocolVersion = 64;
+constexpr std::uint16_t protocolVersion = 65;
 using party::maxPlayers;
 constexpr std::size_t actionCount = 16;
 constexpr std::uint16_t maxInputValue = 65535;
 using party::allPlayersMask;
 constexpr std::size_t maxMessageSize = 4096;
 constexpr std::size_t maxLobbyMessageSize = 16384;
+// The three reliable progression messages carry 1,165 two-byte award masks.
+constexpr std::size_t maxProgressMessageSize = 6144;
 constexpr std::size_t maxSnapshotSize = 8 * 1024 * 1024;
 constexpr std::size_t maxWorldSize = 2 * 1024 * 1024;
 constexpr std::size_t maxWorldDetail = 64 * 1024;
@@ -62,10 +64,18 @@ enum class Message : std::uint8_t {
     syncLatency
 };
 inline bool validMessageSize(std::span<const std::uint8_t> bytes) {
-    return !bytes.empty() &&
-           bytes.size() <= (bytes.front() == static_cast<std::uint8_t>(Message::lobby)
-                                ? maxLobbyMessageSize
-                                : maxMessageSize);
+    if (bytes.empty())
+        return false;
+    switch (static_cast<Message>(bytes.front())) {
+    case Message::lobby:
+        return bytes.size() <= maxLobbyMessageSize;
+    case Message::start:
+    case Message::restart:
+    case Message::ending:
+        return bytes.size() <= maxProgressMessageSize;
+    default:
+        return bytes.size() <= maxMessageSize;
+    }
 }
 constexpr std::size_t maxIntegrationSize = 2048;
 constexpr std::size_t maxCommunicationSize = 3072;
@@ -155,7 +165,7 @@ struct Frame {
     std::array<InputFrame, maxPlayers> inputs{};
     std::array<std::optional<InputRoom>, maxPlayers> inputRooms{};
     std::array<Command, maxPlayers> commands{};
-    std::uint8_t connected = allPlayersMask;
+    party::SeatMask connected = allPlayersMask;
     bool operator==(const Frame&) const = default;
 };
 struct ProgressValues {
@@ -164,12 +174,12 @@ struct ProgressValues {
     bool operator==(const ProgressValues&) const = default;
 };
 struct ProgressAwards {
-    std::array<std::uint8_t, 642> achievements{};
-    std::array<std::uint8_t, 523> counters{};
+    std::array<party::SeatMask, 642> achievements{};
+    std::array<party::SeatMask, 523> counters{};
     bool operator==(const ProgressAwards&) const = default;
 };
 struct Progress : ProgressValues {
-    // Each award byte is a mask of the seats that earned it in this run,
+    // Each award value is a mask of the seats that earned it in this run,
     // including wins already present in the authority's starting profile.
     ProgressAwards earned;
     bool operator==(const Progress&) const = default;
@@ -188,7 +198,7 @@ struct Ending {
 struct Start {
     RunRules rules;
     std::uint32_t firstTick = 0;
-    std::uint8_t connected = 0;
+    party::SeatMask connected = 0;
     std::string seed;
     std::uint8_t difficulty = 0;
     std::array<std::uint16_t, maxPlayers> characters{};
@@ -315,7 +325,7 @@ struct RoomRequest {
 struct WorldState {
     std::uint32_t tick = 0;
     std::uint32_t epoch = 0;
-    std::uint8_t connected = 1;
+    party::SeatMask connected = 1;
     std::uint8_t pauseOwner = 0;
     bool paused = false;
     // Last input from this recipient included in the captured simulation step.
@@ -394,9 +404,9 @@ class Writer {
                 u32(n);
             if (withEarned) {
                 for (auto n : p->earned.achievements)
-                    u8(n);
+                    u16(n);
                 for (auto n : p->earned.counters)
-                    u8(n);
+                    u16(n);
             }
         }
     }
@@ -510,7 +520,7 @@ class Reader {
         const auto value = blobView(maximum);
         return {value.begin(), value.end()};
     }
-    std::optional<Progress> progress(bool withEarned = true) {
+    std::optional<Progress> progress(bool withEarned = true, bool legacyMasks = false) {
         const auto present = u8();
         if (present > 1)
             throw std::runtime_error("Invalid progression state");
@@ -526,9 +536,9 @@ class Reader {
             n = u32();
         if (withEarned) {
             for (auto& n : out.earned.achievements)
-                n = u8();
+                n = legacyMasks ? u8() : u16();
             for (auto& n : out.earned.counters)
-                n = u8();
+                n = legacyMasks ? u8() : u16();
         }
         return out;
     }

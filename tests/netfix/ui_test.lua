@@ -44,7 +44,7 @@ local function load(switches, extra)
         return world.status
     end
     _G._IsaacLan = {
-        max_players = 8,
+        max_players = 10,
         presentation_assets = { native_lobby = true },
         net_phases = function()
             return {
@@ -967,9 +967,9 @@ do
     equal(M.ghostText("zh", true, false, "mode"), "mode", "mode strip while down")
     equal(M.ghostText("zh", false, true, "mode"), nil, "mode strip only while down")
 
-    -- Colours: P1-P8 distinct, upstream's four first, never out of the table.
+    -- Every shown player has a distinct colour, upstream's four first.
     local seen = {}
-    for n = 1, 8 do
+    for n = 1, _IsaacLan.max_players do
         local key = table.concat(M.playerColor(n), ",")
         expect(not seen[key], "distinct colour P" .. n)
         seen[key] = true
@@ -979,7 +979,10 @@ do
     for n = -2, 20 do
         expect(M.playerColor(n) ~= nil, "colour for " .. n)
     end
-    expect(M.playerColor(9) == M.playerColor(1) and M.playerColor(nil) == M.playerColor(1), "wraps")
+    expect(
+        M.playerColor(11) == M.playerColor(1) and M.playerColor(nil) == M.playerColor(1),
+        "wraps"
+    )
 
     -- Chat: our prefixes; the panel moves above a HUD panel in the lower left.
     equal(M.speakerPrefix("zh", { kind = "team" }, 1), "P1：", "speaker zh")
@@ -1217,6 +1220,307 @@ do
         "Game initialization failed: " .. guard.REASON,
         "session_guard's reason after bridgeFailure's prefix"
     )
+end
+
+-- Exercise a real sequence of renders with poll status (no nowMs field).
+do
+    local now, calls, copied = 100, 0, nil
+    local code, paths = "ABCDEFGHIJKLM", '{"10":{"Mode":"probing"},"2":{"Mode":"direct-public"}}'
+    _G.KColor = function()
+        return {}
+    end
+    local M = load({ ui = true }, function()
+        Isaac.GetTime = function()
+            return now
+        end
+        _IsaacLan.net_roomcode = function()
+            return true
+        end
+        _IsaacLan.net_roomcode_info = function()
+            calls = calls + 1
+            return code, paths
+        end
+        _IsaacLan.menu_copy_roomcode = function(value)
+            copied = value
+            return true
+        end
+        _IsaacLanModules["netfix/online_entry"] =
+            assert(loadfile(directory .. "/online_entry.lua"))()
+    end)
+    local ui = { page = "lan", ip = "127.0.0.1" }
+    local lines = {}
+    local function text(value, _, y)
+        lines[y] = value
+    end
+    local function frame(phase)
+        world.status = { phase = phase, transport = "roomcode", players = 2, hosting = 0 }
+        M.layout(ui, world.status, {}, 89, 23, "")
+        M.draw(text, menuLocale(false, "zh"), ui, {}, {}, nil, text)
+    end
+    _IsaacLan.net_join("127.0.0.1", 31710)
+    _IsaacLan.net_roomcode(code, 0)
+    frame(1)
+    equal(lines[96], "正在用房间码加入…", "connecting never reuses the last IP")
+    frame(2)
+    equal(lines[237], "房间码：" .. code, "first frame gets the code")
+    equal(lines[250], "探测中 P10  直连 P2", "two-digit player route")
+    now = 599
+    frame(2)
+    equal(calls, 1, "throttle in the same lobby")
+    now, paths = 600, '{"10":{"Mode":"direct-lan"},"2":{"Mode":"direct-public"}}'
+    frame(2)
+    equal(lines[250], "直连 P2 P10", "live change and numeric order")
+    equal(#world.saved, 0, "code lobby never saves an earlier IP")
+    world.status = { phase = 4, error = "Peer left the session", transport = "roomcode" }
+    local owned, labels, rows, _, commands = rowsOf(M, "lan", world.status)
+    expect(owned and labels == "重试此码|修改房间码|返回", "offer code-specific actions")
+    rows[1].action()
+    equal(commands[1], "room_join 0:" .. code, "retry uses this code only")
+    rows[2].action()
+    equal(_IsaacLanModules["netfix/online_entry"].getState().modal, "room_code", "edit this code")
+    now, code = 700, "ZYXWVUTSRQPON"
+    _IsaacLan.net_roomcode("", 0)
+    frame(2)
+    equal(lines[237], "房间码：" .. code, "second lobby bypasses the previous throttle")
+    M.copyCodeRow(function(_, action)
+        action()
+    end, ui)
+    equal(copied, code, "copy only the current invite")
+    equal(
+        M.countdownText("zh", 1, 5, { players = 10 }, 0),
+        "5 秒后开局・等 10 人",
+        "short countdown"
+    )
+    local name, ping = M.compactSeat(9, 9, { ping9 = 187 }, "Isaac")
+    equal(name, "你・P10  Isaac", "compact roster identifies the local player")
+    equal(ping, "187 ms", "compact roster preserves high ping")
+    local _, leaving = rowsOf(M, "netfixLeave", { phase = 2, hosting = 1 })
+    equal(leaving, "留在房间|解散房间", "host sees the consequence before confirming")
+    local tenRows = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }
+    local top, gap = M.layout(ui, world.status, tenRows, 82, 17, "")
+    expect(top + 9 * gap <= 222, "the last action stays above the room code")
+end
+
+do
+    _G.KColor = function()
+        return {}
+    end
+    local M = load({ ui = true }, function()
+        _IsaacLan.netfix.online_file = function(key)
+            return key == "prefs" and "lang=en\nping=1\n" or ""
+        end
+        _IsaacLan.net_roomcode = function()
+            return false
+        end
+        _IsaacLanModules["netfix/online_entry"] =
+            assert(loadfile(directory .. "/online_entry.lua"))()
+    end)
+    equal(M.lang(), "en", "HUD follows the manual override")
+    equal(M.locale(menuLocale, "zh")("开始游戏"), "Start", "lobby follows the override")
+    local ok, reason = _IsaacLan.net_roomcode("", 0)
+    expect(
+        not ok and reason == "Could not create a room code",
+        "native rejection has localized feedback"
+    )
+end
+
+-- Character tags and hold-to-show list, driven through the actual overlay.
+do
+    local M = load({ ui = true })
+    _IsaacLanModules["presentation/chat_layout"] =
+        assert(loadfile(bridge .. "/presentation/chat_layout.lua"))()
+    local now, tab, action, reads = 0, false, false, 0
+    local names, tags, faces, bars, sheet
+    local map = { left = 270, top = 0, right = 479, bottom = 115, alpha = 1 }
+    local function no()
+        return false
+    end
+    local function zero()
+        return 0
+    end
+    _G._IsaacLanChatBusy = no
+    _G.Input = {
+        IsActionPressed = function()
+            return action
+        end,
+        IsButtonPressed = function()
+            return tab
+        end,
+    }
+    _G.ButtonAction, _G.Keyboard = { ACTION_MAP = 1 }, { KEY_TAB = 9 }
+    _G.KColor = function(r, g, b, a)
+        return { Red = r, Green = g, Blue = b, Alpha = a }
+    end
+    _G.Color = KColor
+    _G.Vector = function(x, y)
+        return { X = x, Y = y }
+    end
+    _G.Game = function()
+        return {
+            IsPaused = no,
+            GetRoom = function()
+                return {
+                    IsMirrorWorld = function()
+                        return true
+                    end,
+                }
+            end,
+            GetLevel = function()
+                return { GetStage = zero, GetStageType = zero }
+            end,
+        }
+    end
+    _G.Sprite = function()
+        return {
+            Load = function(self, path)
+                self.path = path
+            end,
+            SetFrame = function(self, _, value)
+                self.frame = value
+            end,
+            RenderLayer = function(self)
+                equal(self.path, "gfx/ui/coop menu.anm2", "game's co-op icon")
+                faces[#faces + 1] = self.frame
+            end,
+            Render = function(self, at)
+                if self.path:find("seedunlockpaper", 1, true) then
+                    sheet = at
+                else
+                    bars[#bars + 1] = self.Color.Alpha
+                end
+            end,
+        }
+    end
+    local font = {
+        GetStringWidthUTF8 = function(_, value)
+            return utf8.len(value) * 5
+        end,
+        DrawStringUTF8 = function(_, value)
+            names[#names + 1] = value
+        end,
+        DrawStringScaledUTF8 = function(_, value, x, y, scale, _, color)
+            if scale < 1 and color.Alpha == 1 then
+                tags[value] = { x = x, y = y }
+            end
+        end,
+    }
+    Isaac.GetTime = function()
+        return now
+    end
+    Isaac.GetScreenHeight = function()
+        return 270
+    end
+    Isaac.GetScreenWidth = function()
+        return 480
+    end
+    Isaac.WorldToScreen = function(point)
+        return point
+    end
+    Isaac.GetPlayer = function(index)
+        return {
+            IsDead = no,
+            IsCoopGhost = no,
+            ControllerIndex = index,
+            Visible = index ~= 3,
+            Position = Vector(90, 180),
+            SpriteScale = Vector(1, 1),
+        }
+    end
+    _IsaacLan.presentation_minimap = function()
+        return { map }
+    end
+    _IsaacLan.api_with_local_view = function(render)
+        render()
+    end
+    _IsaacLan.menu_player_name = function(seat)
+        reads = reads + 1
+        return seat == 1 and string.rep("队友", 15) or ""
+    end
+    local heads, positions = {}, {}
+    _IsaacLan.rooms_heads = function()
+        return heads
+    end
+    world.hidden = 1
+    world.status = {
+        phase = 3,
+        prepared = true,
+        players = 10,
+        connected = 1023,
+        slot = 1,
+        positions = positions,
+        runId = "run",
+        network1 = 59,
+        network2 = -1,
+    }
+    for seat = 0, 9 do
+        heads[tostring(seat)] = seat
+        positions[tostring(seat)] =
+            { index = seat > 4 and 9 or 1, dimension = seat == 4 and 2 or 0 }
+        world.status["character" .. seat] = seat
+    end
+    local function render(t)
+        names, tags, faces, bars, sheet, now = {}, {}, {}, {}, nil, t
+        M.overlay(no, Vector(0, 0), { [10] = font }, function(id)
+            return "char" .. id
+        end)
+        for _, line in ipairs(world.log) do
+            expect(not line:find("NETFIX_UI ERROR", 1, true), line)
+        end
+    end
+    tab = true
+    render(10)
+    expect(tags.P1 and tags.P1.x > 380 and tags.P2, "mirrored heads use shown numbers")
+    expect(tags.P1.x ~= tags.P2.x or tags.P1.y ~= tags.P2.y, "stacked players' labels separate")
+    expect(
+        not tags.P3 and not tags.P4 and not tags.P5,
+        "hidden body, other dimension and other room have no tags"
+    )
+    render(259)
+    equal(reads, 0, "short tap does not request cached names")
+    render(260)
+    equal(reads, 9, "hidden server skipped")
+    equal(#faces, 9, "one visible head per seat")
+    equal(faces[1], 2, "first player after the hidden server is Magdalene")
+    equal(names[1], string.rep("队友", 7) .. "队…", "truncate at a UTF-8 boundary")
+    equal(names[2], "char2", "no display name uses a public character label")
+    equal(#bars, 36, "four signal positions per visible seat")
+    expect(bars[4] == 1 and bars[5] < 1 and bars[8] < 1, "unknown WAN is grey, not a made-up ping")
+    expect(sheet.X + 83 < map.left, "sheet stays left of the enlarged minimap")
+    render(500)
+    equal(reads, 9, "render frames do not repeatedly query names")
+    render(1260)
+    equal(reads, 18, "held list refreshes once per second")
+    tab = false
+    render(1261)
+    equal(#names, 0, "release hides the list immediately")
+    _G._IsaacLanChatBusy, tab = function()
+        return true
+    end, true
+    render(1300)
+    render(1800)
+    equal(#names, 0, "chat completion does not open the roster")
+    _G._IsaacLanChatBusy, tab, action, world.hidden = no, false, true, 0
+    render(1900)
+    render(2150)
+    equal(#faces, 10, "bound map action supports all ten seats")
+    world.status.connected = 2
+    render(2151)
+    expect(not next(tags) and #names == 0, "solo play draws neither labels nor the roster")
+    equal(M.headFrame(19), M.headFrame(20), "Jacob and Esau share the co-op head")
+    equal(M.headFrame(21), 21, "tainted co-op head")
+    equal(M.headFrame(999), 0, "unknown characters use the game's random portrait")
+    for ms, expected in pairs({
+        [-1] = 0,
+        [0] = 4,
+        [60] = 4,
+        [61] = 3,
+        [120] = 3,
+        [121] = 2,
+        [200] = 2,
+        [201] = 1,
+    }) do
+        equal(M.wanBars(ms), expected, "WAN bars at " .. ms .. " ms")
+    end
 end
 
 -- Switch off: nothing is defined, net_join and net_steam are not wrapped.

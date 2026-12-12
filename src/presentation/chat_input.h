@@ -9,6 +9,7 @@ void setToggleKey(unsigned virtualKey);
 void beginField(TextField, std::string_view);
 void endField();
 bool fieldActive();
+bool copyInvitation(std::string_view);
 std::string_view fieldText();
 int fieldKey();
 bool bind(lua_State*, HMODULE);

@@ -32,7 +32,7 @@ struct Archive {
             throw std::runtime_error("Invalid saved player count");
         if (owners && !owners->valid(locations.size()))
             throw std::runtime_error("Invalid saved player identities");
-        w.string(owners ? "IsaacLAN/save/10" : "IsaacLAN/save/9");
+        w.string(owners ? "IsaacLAN/save/12" : "IsaacLAN/save/11");
         w.string(build);
         w.string(settings.seed);
         w.u8(settings.difficulty);
@@ -79,10 +79,11 @@ struct Archive {
         if (r.u8() != static_cast<unsigned>(Message::snapshot))
             throw std::runtime_error("Unsupported saved session");
         const auto format = r.string();
+        const bool wideMasks = format == "IsaacLAN/save/11" || format == "IsaacLAN/save/12";
         if (format != "IsaacLAN/save/3" && format != "IsaacLAN/save/4" &&
             format != "IsaacLAN/save/5" && format != "IsaacLAN/save/6" &&
             format != "IsaacLAN/save/7" && format != "IsaacLAN/save/8" &&
-            format != "IsaacLAN/save/9" && format != "IsaacLAN/save/10")
+            format != "IsaacLAN/save/9" && format != "IsaacLAN/save/10" && !wideMasks)
             throw std::runtime_error("Unsupported saved session");
         Archive out;
         out.fingerprint = r.string();
@@ -94,8 +95,8 @@ struct Archive {
         out.settings.rules.difficulty = r.u8();
         const auto transient = r.u8();
         out.settings.rules.transient = transient != 0;
-        const bool hasRoster = format == "IsaacLAN/save/10";
-        const bool personalAwards = format == "IsaacLAN/save/9" || hasRoster;
+        const bool hasRoster = format == "IsaacLAN/save/10" || format == "IsaacLAN/save/12";
+        const bool personalAwards = wideMasks || format == "IsaacLAN/save/9" || hasRoster;
         const bool expanded = format == "IsaacLAN/save/8" || personalAwards;
         if (format == "IsaacLAN/save/6" || format == "IsaacLAN/save/7" || expanded)
             out.settings.rules.options = roomOptions::normalize(r.u64());
@@ -113,7 +114,7 @@ struct Archive {
         for (unsigned i = 0; i < std::max(legacyCharacters, characterCount); ++i)
             out.settings.characters[i] = r.u16();
         out.settings.progress =
-            r.progress(format != "IsaacLAN/save/3" && format != "IsaacLAN/save/4");
+            r.progress(format != "IsaacLAN/save/3" && format != "IsaacLAN/save/4", !wideMasks);
         // Legacy team awards have no owner. Their native progress is the saved
         // baseline; replaying those receipts would award another seat on resume.
         if (!personalAwards && out.settings.progress) {

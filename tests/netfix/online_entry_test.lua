@@ -60,7 +60,9 @@ local function makeEnv(opts)
     _G.Color = function(r, g, b, a)
         return { r = r, g = g, b = b, a = a or 1 }
     end
-    _G.KColor = function() return { isFontColor = true } end
+    _G.KColor = function()
+        return { isFontColor = true }
+    end
     _G.Options = { Language = opts.optionsLang or "zh" }
     _G.Sprite = function()
         local spr = {
@@ -89,6 +91,7 @@ local function makeEnv(opts)
     end
 
     _G._IsaacLan = {
+        max_players = 10,
         menu_connection = function()
             return opts.savedHost or "", opts.savedPort or 10999
         end,
@@ -289,7 +292,10 @@ do
 
     local envRelay = makeEnv({ steamIce = false })
     envRelay.draw({ steamAvailable = true, steamBusy = false })
-    expect(envRelay.hasText("遵循 Steam 网络设置"), "steam_ice=false shows Steam default policy")
+    expect(
+        envRelay.hasText("遵循 Steam 网络设置"),
+        "steam_ice=false shows Steam default policy"
+    )
 
     local envOffline = makeEnv({ steamIce = true })
     envOffline.draw({ steamAvailable = false, steamBusy = false })
@@ -368,7 +374,13 @@ do
     env.draw(nil, Key.right)
     equal(env.mod.getState().col, 2, "Right enters saved server list")
     env.draw(nil, Key.del)
-    equal(env.files.servers, "", "Q removes saved server and persists empty list")
+    equal(env.mod.getState().modal, "remove_server", "Q asks before removing")
+    env.draw(nil, Key.enter)
+    expect(env.files.servers ~= "", "default action keeps the server")
+    env.draw(nil, 69) -- right shoulder
+    env.draw(nil, Key.right)
+    env.draw(nil, Key.enter)
+    equal(env.files.servers, "", "confirmed shoulder action persists empty list")
 
     equal(env.mod.back(), true, "back() leaves servers")
     equal(env.mod.getState().view, "home", "returns to home")
@@ -395,16 +407,22 @@ do
     local e = makeEnv()
     equal(e.draw(), true, "home remains visible")
     equal(e.draw(), true, "second frame remains visible")
-    e.draw(nil, Key.down); e.draw(nil, Key.down); e.draw(nil, Key.down)
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.down)
     equal(e.draw(nil, Key.enter), false, "explicit Back closes the native menu")
 end
 do
     local e = makeEnv()
     e.ui.port = "29506"
-    e.draw(nil, Key.down); e.draw(nil, Key.enter) -- servers
-    e.draw(nil, Key.down); e.draw(nil, Key.down)
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.enter) -- servers
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.down)
     local nativeCommand = _IsaacLanCommand
-    _IsaacLanCommand = function() error("Room closed") end
+    _IsaacLanCommand = function()
+        error("Room closed")
+    end
     equal(e.draw(nil, Key.enter), true, "recoverable failure does not close UI")
     expect(e.hasText("Room closed") and e.ui.page == "modes", "show reason on original page")
     _IsaacLanCommand = nativeCommand
@@ -414,15 +432,21 @@ do
 end
 do
     local e = makeEnv({ servers = "地下室\t127.0.0.1:29506\ttft\nNext\t[::1]:10999\tcoop" })
-    e.draw(nil, Key.down); e.draw(nil, Key.enter); e.draw(nil, Key.right)
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.enter)
+    e.draw(nil, Key.right)
     e.draw(nil, Key.enter)
     equal(e.commands[1].value, "127.0.0.1:29506", "released TSV joins by address")
     e.draw(nil, Key.del)
+    e.draw(nil, Key.right)
+    e.draw(nil, Key.enter)
     equal(e.files.servers, "Next\t[::1]:10999\tcoop", "edits preserve old names and modes")
 end
 do
     local e = makeEnv()
-    e.draw(nil, Key.down); e.draw(nil, Key.enter); e.draw(nil, Key.enter)
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.enter)
+    e.draw(nil, Key.enter)
     equal(e.draw(nil, Key.enter, false, false, "invalid"), true, "invalid address retains modal")
     equal(e.mod.getState().modal, "direct", "can correct invalid address")
     e.draw(nil, Key.enter, false, false, "[::1]:10999")
@@ -432,29 +456,45 @@ end
 do
     local e = makeEnv()
     local scans = 0
-    _IsaacLan.netfix.online_mods = function() scans=scans+1; return {{name="Sample"}},true end
-    e.draw(nil, Key.down); e.draw(nil, Key.down); e.draw(nil, Key.enter)
-    for _=1,60 do e.draw() end
+    _IsaacLan.netfix.online_mods = function()
+        scans = scans + 1
+        return { { name = "Sample" } }, true
+    end
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.enter)
+    for _ = 1, 60 do
+        e.draw()
+    end
     equal(scans, 1, "60 settings frames reuse one directory scan")
-    e.draw(nil, Key.down); e.draw(nil, Key.enter)
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.enter)
     equal(e.mod.showPing(), false, "HUD preference changes immediately")
-    e.draw(nil, Key.down); e.draw(nil, Key.enter); e.draw()
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.enter)
+    e.draw()
     equal(scans, 1, "modal reuses the settings snapshot")
 end
 
 -- The two footer actions have separate hit regions and are reachable by keyboard.
 do
-    local mouse = {x = 0, y = 0}
-    local e = makeEnv({mouse = mouse})
-    e.draw(nil, Key.down); e.draw(nil, Key.enter); e.draw(nil, Key.enter)
-    e.draw(nil, Key.down); e.draw(nil, Key.right); e.draw(nil, Key.enter)
+    local mouse = { x = 0, y = 0 }
+    local e = makeEnv({ mouse = mouse })
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.enter)
+    e.draw(nil, Key.enter)
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.right)
+    e.draw(nil, Key.enter)
     equal(e.mod.getState().modal, nil, "keyboard Cancel closes direct connect without joining")
     equal(#e.commands, 0, "keyboard Cancel sends no network command")
-    e.draw(nil, Key.enter); mouse.x, mouse.y = 273, 155
+    e.draw(nil, Key.enter)
+    mouse.x, mouse.y = 273, 155
     e.draw(nil, 0, true, true, "127.0.0.1:29506")
     equal(e.mod.getState().modal, nil, "click on right button cancels")
     equal(#e.commands, 0, "cancel hit region does not overlap connect")
-    e.draw(nil, Key.enter); mouse.x = 192
+    e.draw(nil, Key.enter)
+    mouse.x = 192
     e.draw(nil, 0, true, true, "127.0.0.1:29506")
     equal(e.commands[1] and e.commands[1].action, "join", "left button connects")
 end
@@ -462,17 +502,79 @@ end
 -- The new entry is opt-in to the native feature; its code editor routes to the
 -- standard lobby and never treats a code as an IP address.
 do
-    local e=makeEnv()
-    _IsaacLan.net_roomcode=function() end
-    for _=1,3 do e.draw(nil,Key.down) end
-    e.draw(nil,Key.enter);equal(e.mod.getState().view,"roomcode","new room-code entry")
-    e.draw(nil,Key.down);e.draw(nil,Key.enter)
-    e.draw(nil,Key.enter,false,false,"short")
-    equal(e.mod.getState().modal,"room_code","invalid room code remains editable")
-    e.draw(nil,Key.enter,false,false,"abcd-efgh-ijklm")
-    equal(e.commands[1].action,"room_join","room code uses its own transport")
-    equal(e.commands[1].value,"0:ABCDEFGHIJKLM","paste normalizes case and separators")
-    equal(e.ui.page,"lan","uses native game lobby")
+    local e = makeEnv()
+    _IsaacLan.net_roomcode = function() end
+    for _ = 1, 3 do
+        e.draw(nil, Key.down)
+    end
+    e.draw(nil, Key.enter)
+    equal(e.mod.getState().view, "roomcode", "new room-code entry")
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.enter)
+    e.draw(nil, Key.enter, false, false, "short")
+    equal(e.mod.getState().modal, "room_code", "invalid room code remains editable")
+    e.draw(nil, 0, false, false, "abcd-efgh-ijklm")
+    expect(not e.hasText("请输入 13 位"), "clear a stale error on editing")
+    e.draw(nil, Key.enter, false, false, "abcd-efgh-ijklm")
+    equal(e.commands[1].action, "room_join", "room code uses its own transport")
+    equal(e.commands[1].value, "0:ABCDEFGHIJKLM", "paste normalizes case and separators")
+    equal(e.ui.page, "lan", "uses native game lobby")
+end
+
+do
+    local a, b = { id = "A", pingMs = 20 }, { id = "B", pingMs = 55 }
+    local opts = { rooms = { a, b } }
+    local e = makeEnv(opts)
+    e.draw(nil, Key.enter)
+    e.draw(nil, Key.right)
+    a.pingMs = 80
+    e.draw(nil, Key.enter)
+    equal(e.commands[2].value, "A", "confirmation follows the room after a re-sort")
+    opts.rooms = { b }
+    e.draw(nil, Key.enter)
+    equal(#e.commands, 2, "the same confirmation cannot join a replacement")
+    opts.rooms = {}
+    e.draw(nil, Key.enter)
+    equal(#e.commands, 2, "an empty list cannot transfer confirmation to Create Room")
+    e.draw({ steamAvailable = true, steamBusy = true })
+    expect(e.hasText("正在刷新") and not e.hasText("暂无可加入"), "loading is not empty")
+    e.draw({ steamAvailable = true, steamError = "无法获取公开房间" })
+    expect(
+        e.hasText("无法获取房间列表") and not e.hasText("暂无可加入"),
+        "failure is not empty"
+    )
+end
+do
+    local e = makeEnv()
+    _IsaacLan.net_roomcode = function() end
+    for _ = 1, 3 do
+        e.draw(nil, Key.down)
+    end
+    e.draw(nil, Key.enter)
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.enter)
+    equal(e.mod.getState().modal, "code_pad", "controller entry uses the parchment pad")
+    e.draw(nil, Key.enter) -- A
+    e.draw(nil, Key.right)
+    for _ = 1, 12 do
+        e.draw(nil, Key.enter)
+    end
+    equal(#e.commands, 0, "the last letter alone never submits")
+    e.draw(nil, Key.left) -- erase the last B
+    e.draw(nil, Key.enter)
+    e.draw(nil, Key.down) -- back to A
+    e.draw(nil, Key.enter)
+    e.draw(nil, Key.enter)
+    equal(e.commands[1].value, "0:A" .. string.rep("B", 11) .. "A", "d-pad join after correction")
+end
+do
+    local e = makeEnv({ optionsLang = "de" })
+    e.draw()
+    expect(e.hasText("Play with Friends"), "Auto uses English for other game languages")
+    Options.Language = "zh"
+    e.draw()
+    expect(e.hasText("和好友一起玩"), "Auto follows a language change")
 end
 
 if failures > 0 then

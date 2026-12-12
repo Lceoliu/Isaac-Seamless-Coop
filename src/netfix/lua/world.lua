@@ -23,7 +23,7 @@ local M = {}
 M.KIND = 0x83 -- net/netfix/kinds.h world_blueprint: host -> guest, reliable
 M.FORMAT = 1 -- first byte of a message
 local MAX_ROOMS = 64 -- core/netfix/world.h maxRooms
-local SEATS = 7 -- guest seats 1..7 (core/party.h maxPlayers 8)
+local SEATS = ((rawget(_G, "_IsaacLan") or {}).max_players or 10) - 1
 local ROOM = ">BBBBI4I4" -- anchor, shape, stage, type, variant, seed (12 bytes)
 
 -- Wire: format (1), start (1, 0 = none), count (1), then count rooms of ROOM.

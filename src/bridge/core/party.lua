@@ -1,5 +1,5 @@
--- The wire format assigns one bit of an unsigned byte to each seat.
-local party = { capacity = 8 }
+-- The live capacity is checked against native.max_players in app/world.lua.
+local party = { capacity = 10 }
 function party.number(text)
     local value = tonumber(text)
     if

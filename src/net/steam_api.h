@@ -68,6 +68,7 @@ struct Api {
     bool (*overlay)(void*) = nullptr;
     void (*invite)(void*, Id) = nullptr;
     const char* (*name)(void*) = nullptr;
+    const char* (*friendName)(void*, Id) = nullptr;
     bool (*hasFriend)(void*, Id, int) = nullptr;
     bool (*setPresence)(void*, const char*, const char*) = nullptr;
     const char* (*getPresence)(void*, Id, const char*) = nullptr;

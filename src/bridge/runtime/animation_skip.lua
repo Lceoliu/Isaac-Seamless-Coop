@@ -3,8 +3,9 @@
 return function(deps)
     local Kind = deps.kinds
     local Message = { state = 1, vote = 2, finished = 3 }
-    local wire = ">Bc32I4BI4BBBB"
-    local wireSize, maxMembers = string.packsize(wire), 0xf
+    local wire = ">Bc32I4BI4I2I2I2B"
+    local capacity = (rawget(_G, "_IsaacLan") or {}).max_players or 10
+    local wireSize, maxMembers = string.packsize(wire), (1 << capacity) - 1
     local run, events, pending = "", {}, {}
     local function key(epoch, kind, id)
         return epoch .. ":" .. kind .. ":" .. id

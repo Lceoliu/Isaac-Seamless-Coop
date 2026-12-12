@@ -5,8 +5,19 @@ return function(native, player)
         if continued then
             local heads = restoredOrder and native.rooms_heads(1) or native.rooms_heads()
             for slot = 0, status.players - 1 do
-                local index = assert(heads[tostring(slot)], "联机角色缺失")
-                assert(native.input_assign(index, slot + 1), "无法绑定联机角色")
+                local index = heads[tostring(slot)]
+                -- J514 Continue restores only eight heads. A rejoining guest
+                -- gets its real inventory from the first authoritative view.
+                -- Never substitute fresh characters for a host's saved party.
+                if not index and slot >= 8 and restoredOrder and status.hosting == 0 then
+                    assert(
+                        native.players_spawn(status["character" .. slot], slot + 1),
+                        "无法恢复客机角色"
+                    )
+                else
+                    assert(index, "联机角色缺失")
+                    assert(native.input_assign(index, slot + 1), "无法绑定联机角色")
+                end
             end
         else
             assert(native.input_assign(0, 1), "无法绑定主机角色")

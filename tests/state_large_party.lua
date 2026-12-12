@@ -1,4 +1,4 @@
--- One host and four to seven independent clients. Each client sends its own
+-- One host and four to nine independent clients. Each client sends its own
 -- actions through the normal transport, including pairs sharing a native pad.
 local native, config, input = _IsaacLan, _IsaacLanTest, _IsaacLanTestInput
 local phase = native.net_phases()

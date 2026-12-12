@@ -362,7 +362,7 @@ class WorldTransfer {
         if (!sending)
             return {};
         const auto& value = *sending;
-        constexpr auto headerBytes = 1 + 8 * sizeof(std::uint32_t) + 4;
+        constexpr auto headerBytes = 1 + 8 * sizeof(std::uint32_t) + 3 + sizeof(party::SeatMask);
         Writer w(Message::world, headerBytes + value.bytes.size());
         w.u32(value.tick);
         w.u32(sent);
@@ -372,7 +372,7 @@ class WorldTransfer {
             w.u8((sendingDelta ? 1 : 0) | (sendingStable ? 2 : 0));
             w.u32(sendingBase);
             w.u32(value.revision);
-            w.u8(value.connected);
+            w.u16(value.connected);
             w.u8(value.pauseOwner);
             w.u8(value.paused);
             w.u32(value.inputSequence);
@@ -401,7 +401,7 @@ class WorldTransfer {
             receivingDelta = (mode & 1) != 0;
             receivingStable = (mode & 2) != 0;
             assembling->revision = r.u32();
-            assembling->connected = r.u8();
+            assembling->connected = r.u16();
             assembling->pauseOwner = r.u8();
             const auto paused = r.u8();
             if (!(assembling->connected & 1) || assembling->connected > allPlayersMask ||

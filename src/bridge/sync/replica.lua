@@ -110,7 +110,7 @@ return function(fields)
                 -- netfix-seam:begin S206 tft_net_opt: end world_retain skip guard
             end
             -- netfix-seam:end S206
-            local parts = { pack(">BB", value.connected, #value.locations) }
+            local parts = { pack(">I2B", value.connected, #value.locations) }
             for _, p in ipairs(value.locations) do
                 parts[#parts + 1] = pack(">Bi4i4ff", table.unpack(p))
             end

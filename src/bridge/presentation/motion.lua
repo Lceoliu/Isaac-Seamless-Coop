@@ -138,6 +138,65 @@ return function(fields)
                 end
             end
         end
+        -- The host already knows its next half-step velocity. Draw that pose
+        -- once; never integrate a second trajectory or overwrite physics.
+        local hostPlayer, hostOffset
+        local function hostView(slot)
+            if slot == nil then
+                if hostPlayer then
+                    hostPlayer.SpriteOffset = hostOffset
+                    hostPlayer, hostOffset = nil, nil
+                end
+                return
+            end
+            if native.movement_prediction == false then
+                return
+            end
+            local index = native.rooms_heads()[tostring(slot)]
+            if not index then
+                return
+            end
+            local p = view.player(index)
+            if
+                not p.Visible
+                or p:IsDead()
+                or p:IsCoopGhost()
+                or not p.ControlsEnabled
+                or not p:AreControlsEnabled()
+                or not p:IsExtraAnimationFinished()
+            then
+                return
+            end
+            local delta = p.Velocity * p.Friction
+            local speed2 = delta:LengthSquared()
+            if speed2 < 0.0001 then
+                return
+            end
+            -- Never lead a fast body or a knockback by more than 3 world units.
+            if speed2 > 9 then
+                delta = delta * (3 / math.sqrt(speed2))
+            end
+            assert(native.rooms_with_player(slot, function()
+                local room = view.room()
+                if not view.predictMovement(p, room) then
+                    return
+                end
+                local resolve =
+                    view.walkCollision(room, math.max(5, p.Size), p.CanFly, doorCorridor, true)
+                local at = p.Position
+                local target = resolve(at, at + delta, at)
+                -- SpriteOffset is in pixels, not world units. Quantize both
+                -- endpoints rather than rounding the velocity itself.
+                local shift = view.screen(target) - view.screen(at)
+                if shift:LengthSquared() == 0 or (target - at):LengthSquared() > 9.01 then
+                    return
+                end
+                -- Entity vectors are live references, not value snapshots.
+                local off = p.SpriteOffset
+                hostPlayer, hostOffset = p, Vector(off.X, off.Y)
+                p.SpriteOffset = hostOffset + shift
+            end))
+        end
         local function present(input, sequence, actorVisuals, motion, ref, receivedTick)
             if receivedTick < 0 then
                 return
@@ -400,6 +459,7 @@ return function(fields)
                 end
             end,
             sample = sample,
+            hostView = hostView,
             present = present,
             observe = function(sourceMs, now)
                 if view.timeline then

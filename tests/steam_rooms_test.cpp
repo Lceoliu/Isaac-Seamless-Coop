@@ -116,6 +116,7 @@ Api makeApi() {
         return true;
     };
     a.name = [](void*) { return "Host"; };
+    a.friendName = [](void*, Id id) { return id == friendId ? "Guest\nNine" : "[unknown]"; };
     a.members = [](void*, Id) { return static_cast<int>(platform.members.size()); };
     a.member = [](void*, Id, int i) { return platform.members.at(i); };
     a.joinable = [](void*, Id, bool open) {
@@ -159,6 +160,13 @@ void contracts() {
     require(rooms.create(), "Retry failed");
     poll();
     require(rooms.hosting() && !rooms.isPublic(), "Host did not own private room");
+    std::vector<std::string> names(8, accountIdentity(stranger));
+    names[7] = accountIdentity(friendId);
+    require(rooms.cachedPlayerName(0, 0, names) == "Host" &&
+                rooms.cachedPlayerName(8, 0, names) == "GuestNine" &&
+                rooms.cachedPlayerName(1, 0, names).empty() &&
+                rooms.cachedPlayerName(9, 0, names).empty(),
+            "Local roster did not respect seat ownership or missing persona names");
     rooms.disconnectGuest();
     require(rooms.hosting() && !rooms.canRejoin(), "Host offered a guest rejoin");
     auto route = std::static_pointer_cast<Route>(rooms.route());

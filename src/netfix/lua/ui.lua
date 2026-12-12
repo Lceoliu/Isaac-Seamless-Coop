@@ -1,6 +1,6 @@
 -- netfix switch `ui` (outer docs/DESIGN_UI.md sections 2, 4.1, 4.3, 4.4, 4.5, 5): our screens.
 --
---   * Language follows the game: Options.Language "zh" = Chinese, anything else = English (P4).
+--   * The language setting applies to the entire menu and HUD; Auto follows the game.
 --     Upstream's Repentance+ menu is always Chinese (presentation/menu.lua passes no language with a
 --     native lobby) and its network errors are always English; under this switch the menu's
 --     translator becomes ours (seam S83): our changes from netfix/strings.lua, then upstream's own
@@ -84,7 +84,9 @@ local T = M.text
 
 -- Our version number from the session version ("0.13.1+netfix.16" -> "16"); nil for other builds.
 function M.versionNumber(version)
-    if type(version) ~= "string" then return nil end
+    if type(version) ~= "string" then
+        return nil
+    end
     local release = version:match("^(%d+%.%d+%.%d+)%+coop%.%d+$")
     return release and ("v" .. release) or version:match("%+netfix%.([%w%-]+)$")
 end
@@ -127,6 +129,8 @@ function M.countdownText(lang, state, seconds, status, hidden)
     local waiting = M.waitingFor(status, hidden)
     if #waiting == 0 then
         return T(lang, "countdown", seconds)
+    elseif #waiting > 2 then
+        return T(lang, "countdown_many", seconds, #waiting)
     end
     return T(lang, "countdown_waiting", seconds, table.concat(waiting, T(lang, "list_separator")))
 end
@@ -263,6 +267,13 @@ function M.failure(status, networkError, attempt)
         return "started"
     elseif message == "Peer left the session" then
         return "host_left"
+    elseif attempt.code ~= nil then
+        if message:find("unknown or expired room", 1, true) then
+            return "code_closed"
+        elseif message:find("room full", 1, true) then
+            return "code_full"
+        end
+        return attempt.code == "" and "code_host" or "code_fail"
     elseif attempt.reached then
         return "lost"
     elseif NO_ANSWER[message] then
@@ -279,13 +290,18 @@ function M.failureLines(lang, kind, a, b, target, translate)
         return { T(lang, "timeout_1", target or "?"), T(lang, "timeout_2") }
     elseif kind == "version" then
         local function parts(v)
-            local x,y,z = tostring(v):match("^v(%d+)%.(%d+)%.(%d+)$")
-            if x then return {tonumber(x),tonumber(y),tonumber(z),0} end
-            return {0,0,0,tonumber(v) or 0} -- pre-release builds used a revision number
+            local x, y, z = tostring(v):match("^v(%d+)%.(%d+)%.(%d+)$")
+            if x then
+                return { tonumber(x), tonumber(y), tonumber(z), 0 }
+            end
+            return { 0, 0, 0, tonumber(v) or 0 } -- pre-release builds used a revision number
         end
-        local left,right,newer = parts(a),parts(b),false
-        for i=1,4 do
-            if left[i] ~= right[i] then newer = left[i] > right[i]; break end
+        local left, right, newer = parts(a), parts(b), false
+        for i = 1, 4 do
+            if left[i] ~= right[i] then
+                newer = left[i] > right[i]
+                break
+            end
         end
         return {
             T(lang, "version_1", a, b),
@@ -412,6 +428,78 @@ function M.fit(value, width, measure)
     return result .. "…"
 end
 
+-- A single sheet beside the game's real minimap clip, including both clips
+-- while the native small and large maps cross-fade. All units are HUD pixels.
+local LIST_WIDTH, ROW_HEIGHT, LIST_INSET = 166, 16, 8
+local HOLD_MS, NAME_REFRESH_MS = 250, 1000
+function M.partyBounds(width, height, count, maps)
+    local w, h = LIST_WIDTH, count * ROW_HEIGHT + 2 * LIST_INSET
+    local x, y = (width - w) // 2, math.min(44, (height - h) // 2)
+    local left, right, bottom = width, 0, 0
+    for _, map in pairs(maps) do
+        if map.alpha > 0 and map.bottom > y and map.top < y + h then
+            left, right = math.min(left, map.left), math.max(right, map.right)
+            bottom = math.max(bottom, map.bottom)
+        end
+    end
+    local gap = 8
+    if x + w + gap > left and x < right + gap then
+        if left >= w + 2 * gap then
+            x = math.floor(left - w - gap)
+        elseif width - right >= w + 2 * gap then
+            x = math.ceil(right + gap)
+        elseif height - bottom >= h + 2 * gap then
+            y = math.ceil(bottom + gap)
+        else
+            return nil -- never obscure a full-width modded map
+        end
+    end
+    return { x = x, y = y, width = w, height = h }
+end
+
+function M.wanBars(ms)
+    if not ms or ms < 0 then
+        return 0
+    end
+    if ms <= 60 then
+        return 4
+    end
+    if ms <= 120 then
+        return 3
+    end
+    if ms <= 200 then
+        return 2
+    end
+    return 1
+end
+
+-- gfx/ui/coop menu.anm2: frame 0 is random, Esau shares Jacob's head.
+-- Tainted characters start at 21; custom characters use the random portrait.
+function M.headFrame(id)
+    if not id or id < 0 or id > 40 then
+        return 0
+    end
+    return id <= 19 and id + 1 or id
+end
+
+function M.partyRows(status, mask, character, playerName, measure)
+    local rows = {}
+    for _, seat in ipairs(shownSeats(status, mask)) do
+        if (status.connected & (1 << seat)) ~= 0 then
+            local id = status["character" .. seat]
+            local nickname = playerName(seat)
+            local title = nickname ~= "" and nickname:gsub("%c", " ") or character(id)
+            rows[#rows + 1] = {
+                seat = seat,
+                number = roster.number(seat, mask),
+                head = M.headFrame(id),
+                name = M.fit(title, LIST_WIDTH - 86, measure),
+            }
+        end
+    end
+    return rows
+end
+
 -- A failure's lines (DESIGN_UI 4.3), wrapped to the paper: { text, first = the "what happened" line }.
 -- measure: the width of a text in the note's font (the small font at NOTE_SCALE).
 function M.noteLines(lines, measure, width)
@@ -445,9 +533,9 @@ end
 
 M.LABEL_MS, M.LABEL_FADE_MS = 3000, 500 -- a panel's number after a new floor or room, then a fade
 M.FLOOR_SLOW_MS = 20000 -- the floor strip says the loading is slow after this
--- One colour per player number, P1..P8: the minimap dots, the panel numbers. P1-P4 are upstream's
+-- One colour per player number: the minimap dots, the panel numbers. P1-P4 are upstream's
 -- minimap dot colours (bright versions of the outline colours, presentation/player_outlines.h),
--- P5-P8 the same for the other four outline colours. core/netfix/ui.h markColors is the same table.
+-- P5-P10 the same for the other six outline colours. core/netfix/ui.h markColors is the same table.
 M.PALETTE = {
     { 240, 75, 75 },
     { 86, 166, 255 },
@@ -457,6 +545,8 @@ M.PALETTE = {
     { 178, 122, 238 },
     { 66, 212, 208 },
     { 238, 120, 182 },
+    { 133, 199, 202 },
+    { 219, 151, 108 },
 }
 -- The colour of player number n (1 = P1); never out of the table.
 function M.playerColor(number)
@@ -502,8 +592,11 @@ function M.panelLabels(lang, status, huds, hidden, mapHeld, since)
                 seat > 0
                 and ((status.connected or 0) >> seat) & 1 == 1
                 and M.pingShown(ms, mapHeld)
-                and (not _IsaacLanModules or not _IsaacLanModules["netfix/online_entry"]
-                     or _IsaacLanModules["netfix/online_entry"].showPing())
+                and (
+                    not _IsaacLanModules
+                    or not _IsaacLanModules["netfix/online_entry"]
+                    or _IsaacLanModules["netfix/online_entry"].showPing()
+                )
             then
                 entry.ping = T(lang, "ping", ms)
             end
@@ -522,7 +615,7 @@ end
 -- and members are seat masks (runtime/restart.lua, runtime/animation_skip.lua).
 function M.voteText(lang, kind, votes, members, hidden)
     local accepted, total, waiting = 0, 0, {}
-    for seat = 0, (roster and roster.MAX or 8) - 1 do
+    for seat = 0, (roster and roster.MAX or native.max_players) - 1 do
         if ((members or 0) >> seat) & 1 == 1 then
             total = total + 1
             if ((votes or 0) >> seat) & 1 == 1 then
@@ -609,7 +702,7 @@ function M.loadingStep(state, mask, connected, now)
     state.since, state.done, state.gone = state.since or {}, state.done or {}, state.gone or {}
     mask, connected = mask or 0, connected or 0
     local waiting, gone, timedOut = {}, {}, false
-    for seat = 1, (roster and roster.MAX or 8) - 1 do
+    for seat = 1, (roster and roster.MAX or native.max_players) - 1 do
         local bit = 1 << seat
         if mask & bit ~= 0 then
             state.since[seat] = state.since[seat] or now
@@ -710,8 +803,12 @@ end
 -- The translator for the menu (seam S83): our changes, then upstream's own tables. One function per
 -- language, so presentation/menu.lua's "translator changed" check stays false from frame to frame.
 local locales = {}
+local function selectedLanguage(value)
+    local online = modules["netfix/online_entry"]
+    return labLanguage() or (online and online.language(value)) or M.language(value)
+end
 function M.locale(menuLocale, language)
-    local lang = M.language(labLanguage() or language)
+    local lang = selectedLanguage(language)
     if locales[lang] then
         return locales[lang]
     end
@@ -766,7 +863,7 @@ function M.lang()
     local ok, value = pcall(function()
         return Options and Options.Language
     end)
-    value = labLanguage() or (ok and value or nil)
+    value = selectedLanguage(ok and value or nil)
     if value ~= loggedLanguage then
         loggedLanguage = value
         Isaac.DebugString("LAN_NETWORK NETFIX_UI language=" .. tostring(value))
@@ -786,7 +883,8 @@ local function dedicated()
     return module and type(module.lobbyState) == "function" and module or nil
 end
 
--- The join this end made: native.net_join and native.net_steam are wrapped (upstream's
+-- Every join replaces the previous destination. Only a direct join owns an IP address.
+-- native.net_join and native.net_steam are wrapped (upstream's
 -- _IsaacLanCommand "join" and "steam_*" call them through the native table at each call,
 -- tests/netfix/test_netfix_wraps.py). A direct join's attempt has its address; a Steam room's
 -- (create, join, accept, rejoin) has none and replaces any earlier direct one, so a Steam failure
@@ -801,6 +899,26 @@ local function failureKey(status)
 end
 local function dismiss(status)
     dismissed, kept = failureKey(status), nil
+end
+if type(native.net_roomcode) == "function" then
+    local open = native.net_roomcode
+    native.net_roomcode = function(code, privacy, ...)
+        attempts = attempts + 1
+        attempt = { code = code, privacy = privacy, serial = attempts }
+        kept = nil
+        local ok = open(code, privacy, ...)
+        if not ok then
+            return false, T(M.lang(), code == "" and "code_host_1" or "code_fail_1")
+        end
+        return true
+    end
+end
+if type(native.net_host) == "function" then
+    local host = native.net_host
+    native.net_host = function(...)
+        attempt, kept = nil, nil
+        return host(...)
+    end
 end
 if type(native.net_join) == "function" then
     local join = native.net_join
@@ -870,7 +988,14 @@ local function steamSession(status)
     return status.transport == "steam" or (attempt and attempt.steam) == true
 end
 -- Kinds kept for the menu: what ended a session this guest was in.
-local KEPT = { lost = true, host_left = true, host_left_steam = true, kicked = true, guard = true }
+local KEPT = {
+    lost = true,
+    host_left = true,
+    host_left_steam = true,
+    kicked = true,
+    guard = true,
+    code_fail = true,
+}
 -- Every frame (menu and run): a direct join got into the room; a session of ours is live again
 -- (the kept failure goes); this guest's session just ended (keep why).
 local function noteSession(status)
@@ -937,7 +1062,7 @@ local function observe(status)
     if
         phase == PHASE.lobby
         and status.hosting ~= 1
-        and status.transport ~= "steam"
+        and status.transport == "udp"
         and attempt
         and attempt.target
     then
@@ -965,6 +1090,62 @@ local function pageFailure(ui, status, networkError)
 end
 M.pageFailure = pageFailure
 
+local function returnToCode(ui, status, edit)
+    dismiss(status)
+    ui.page, ui.selection, ui.errorText = "modes", 1, ""
+    modules["netfix/online_entry"].returnToCode(attempt.code, edit)
+end
+
+-- The carrier reports one-based peer IDs. Group them in numeric order so P10
+-- follows P9 even when the serialized object's keys are lexicographically sorted.
+local function routeLabels(stats, lang)
+    local modes, direct, probing = {}, {}, {}
+    for id, mode in stats:gmatch('"(%d+)":%s*{%s*"Mode":%s*"([^"]+)"') do
+        modes[tonumber(id)] = mode
+    end
+    for id = 1, native.max_players do
+        if modes[id] then
+            local group = modes[id] == "probing" and probing or direct
+            group[#group + 1] = "P" .. id
+        end
+    end
+    local groups = {}
+    if #probing > 0 then
+        groups[#groups + 1] = T(lang, "code_probing", table.concat(probing, " "))
+    end
+    if #direct > 0 then
+        groups[#groups + 1] = T(lang, "code_direct", table.concat(direct, " "))
+    end
+    return table.concat(groups, "  ")
+end
+
+local function roomInvite(ui, lang)
+    local now = Isaac.GetTime()
+    local invite = ui.invite
+    if not invite or invite.session ~= attempt then
+        invite = { session = attempt, refresh = now }
+        ui.invite = invite
+    end
+    if now >= invite.refresh then
+        local code, stats = native.net_roomcode_info()
+        invite.code = #code == 13 and code:match("^[A-Z2-7]+$") or nil
+        invite.paths = routeLabels(stats, lang)
+        invite.refresh = now + 500
+    end
+    return invite
+end
+
+function M.copyCodeRow(row, ui)
+    local lang = M.lang()
+    local invite = roomInvite(ui, lang)
+    local feedback = invite.untilMs and Isaac.GetTime() < invite.untilMs
+    row(T(lang, feedback and invite.result or "code_copy"), function()
+        local ok = native.menu_copy_roomcode(invite.code)
+        invite.result = ok and "code_copied" or "code_copy_fail"
+        invite.untilMs = Isaac.GetTime() + 1800
+    end, invite.code ~= nil)
+end
+
 -- Seam S82 (presentation/menu_model.lua rows): rows we own. Returns true when it added them.
 -- row, command and translate are menu_model's own helpers (its row builder, its guarded command
 -- and its translator).
@@ -979,10 +1160,14 @@ function M.rows(row, ui, status, deps, command, translate)
         row(T(lang, "stay"), function()
             ui.page, ui.selection = "lan", 1
         end)
-        row(T(lang, "leave_room"), function()
+        row(T(lang, status.hosting == 1 and "disband" or "leave_room"), function()
             ui.page, ui.selection = "lan", 1
-            if command("close") and status.transport == "steam" then
-                ui.page = "steam"
+            if command("close") then
+                if status.transport == "steam" then
+                    ui.page = "steam"
+                elseif status.transport == "roomcode" and attempt then
+                    returnToCode(ui, status, false)
+                end
             end
         end)
         return true
@@ -1034,7 +1219,9 @@ function M.rows(row, ui, status, deps, command, translate)
     end
     if phase == PHASE.connecting and status.transport ~= "steam" and not status.prepared then
         row(T(lang, "cancel"), function()
-            command("close")
+            if command("close") and attempt and attempt.code ~= nil then
+                returnToCode(ui, status, false)
+            end
         end)
         return true
     end
@@ -1043,6 +1230,25 @@ function M.rows(row, ui, status, deps, command, translate)
         and not status.recovering
         and status.transport ~= "steam"
         and shownFailure(status)
+    if failure and attempt and attempt.code ~= nil then
+        local host = attempt.code == ""
+        row(T(lang, host and "code_recreate" or "code_retry"), function()
+            if host then
+                command("room_create", "direct")
+            else
+                command("room_join", attempt.privacy .. ":" .. attempt.code)
+            end
+        end)
+        if not host then
+            row(T(lang, "code_edit"), function()
+                returnToCode(ui, status, true)
+            end)
+        end
+        row(T(lang, "back"), function()
+            returnToCode(ui, status, false)
+        end)
+        return true
+    end
     if
         failure
         and not failure.steam
@@ -1074,6 +1280,28 @@ function M.back(ui, status)
         ui.page, ui.selection = "netfixLeave", 1
         return true
     end
+    if
+        ui.page == "lan"
+        and phase == PHASE.connecting
+        and status.transport ~= "steam"
+        and not status.prepared
+    then
+        _IsaacLanCommand("close")
+        if attempt and attempt.code ~= nil then
+            returnToCode(ui, status, false)
+        end
+        return true
+    end
+    if
+        ui.page == "lan"
+        and idle(phase)
+        and not status.recovering
+        and attempt
+        and attempt.code ~= nil
+    then
+        returnToCode(ui, status, false)
+        return true
+    end
     if ui.page == "lan" and idle(phase) and not status.recovering then
         kept = nil -- Back puts the last session's failure away, wherever Back then goes
     end
@@ -1102,6 +1330,9 @@ end
 
 -- Seam S86: the paper's title in the lobby, and the width it is drawn in (nil: upstream's drawing).
 function M.heading(heading, ui, status, font)
+    if ui.page == "lan" and status.phase ~= PHASE.lobby and attempt and attempt.code ~= nil then
+        return T(M.lang(), "code_title")
+    end
     if status.phase ~= PHASE.lobby or (ui.page ~= "lan" and ui.page ~= "netfixLeave") then
         return heading
     end
@@ -1148,6 +1379,9 @@ function M.layout(ui, status, rows, yStart, gap, networkError, assets, translate
             end
         end
     end
+    if status.phase == PHASE.lobby and ui.page == "lan" and #rows > 1 then
+        gap = math.min(gap, math.floor((PAPER_BOTTOM - yStart) / (#rows - 1)))
+    end
     plan.yStart, plan.gap = yStart, gap
     return yStart, gap
 end
@@ -1164,6 +1398,16 @@ local function colors()
         SOFT = KColor(0.18, 0.14, 0.14, 0.72)
     end
 end
+function M.compactSeat(seat, localSlot, status, name)
+    local lang = M.lang()
+    local player = "P" .. (seat + 1)
+    if seat == localSlot then
+        player = T(lang, "you", player)
+    end
+    local ping = status["ping" .. seat]
+    return player .. "  " .. name, M.pingShown(ping, false) and T(lang, "ping", ping) or nil
+end
+
 function M.card(centered, text, seat, localSlot, status, x, y, marks, name)
     colors()
     local portraitX = x + (marks and 34 or 63) -- presentation/menu.lua's card layout
@@ -1326,10 +1570,12 @@ function M.draw(text, message, ui, rows, assets, origin, centered, addresses, ch
     versionLine(text, lang)
     -- Connecting (4.3): where to, over the Cancel row.
     if phase == PHASE.connecting and status.transport ~= "steam" and not status.prepared then
-        local target = attempt and attempt.target or ui.ip or ""
+        local joining = attempt
+                and attempt.code ~= nil
+                and T(lang, attempt.code == "" and "code_open" or "code_join")
+            or T(lang, "connecting", attempt and attempt.target or ui.ip or "")
         local normal = measure(12)
-        local lines = normal and M.wrap(T(lang, "connecting", target), PAPER_TEXT, normal)
-            or { T(lang, "connecting", target) }
+        local lines = normal and M.wrap(joining, PAPER_TEXT, normal) or { joining }
         for index, line in ipairs(lines) do
             ctx.centered(line, cx, 96 + (index - 1) * 14, 12, INK)
         end
@@ -1416,27 +1662,28 @@ function M.draw(text, message, ui, rows, assets, origin, centered, addresses, ch
             if not ctx.listPage and y + #lines * LINE > PAPER_BOTTOM + LINE then
                 y = 238
             end
+            local footer = status.transport == "roomcode" and phase == PHASE.lobby and y >= 225
             for index, line in ipairs(lines) do
-                ctx.centered(line, cx, y + (index - 1) * LINE, 10, messages.color or RED, 430)
+                ctx.centered(
+                    line,
+                    footer and 324 or cx,
+                    (footer and 224 or y) + (index - 1) * LINE,
+                    10,
+                    messages.color or RED,
+                    footer and 244 or 430
+                )
             end
         end
     end
     messages = nil
     if phase == PHASE.lobby and status.transport == "roomcode" then
-        local now = status.nowMs or 0
-        if not ui.codeAt or now-ui.codeAt >= 500 then
-            ui.codeAt=now
-            local code, stats = _IsaacLan.net_roomcode_info()
-            ui.roomCodeFooter = (lang=="en" and "Room code: " or "房间码：") .. (code~="" and code or "…")
-            local paths={}
-            for id,mode in stats:gmatch('"([1-4])":%s*{%s*"Mode":"([^"]+)"') do
-                paths[#paths+1]="P"..id.." "..(mode=="probing" and (lang=="en" and "probing" or "探测中") or (lang=="en" and "direct" or "直连"))
-            end
-            ui.codePaths=table.concat(paths,"  ")
-        end
-        text(ui.roomCodeFooter or "",25,239,10,INK)
-        text(ui.codePaths or "",25,251,10,INK)
-    elseif phase == PHASE.lobby and status.transport ~= "steam" then
+        local invite = roomInvite(ui, lang)
+        text(T(lang, "code_label", invite.code or "…"), 25, 237, 10, INK, 300)
+        text(invite.paths, 25, 250, 10, INK, 300)
+    else
+        ui.invite = nil
+    end
+    if phase == PHASE.lobby and status.transport == "udp" then
         local footer = M.footer(
             lang,
             status.hosting == 1,
@@ -1560,7 +1807,7 @@ end
 local function localPlayer(status)
     local ok, heads = pcall(native.rooms_heads)
     local index = ok and type(heads) == "table" and heads[tostring(status.slot or 0)]
-    return index and Isaac.GetPlayer(index) or nil
+    return index and Isaac.GetPlayer(index) or nil, ok and heads or nil
 end
 local function mapHeld(player)
     return player ~= nil and Input.IsActionPressed(ButtonAction.ACTION_MAP, player.ControllerIndex)
@@ -1595,8 +1842,8 @@ end
 -- floor wait (the new floor only shows then).
 local run = { room = nil, since = nil, paused = nil, waited = nil, floor = {} }
 local function track(status, now)
-    local ok, positions = pcall(native.rooms_positions)
-    local at = ok and type(positions) == "table" and positions[tostring(status.slot or 0)]
+    local positions = status.positions or native.rooms_positions()
+    local at = positions[tostring(status.slot or 0)]
     local level = Game():GetLevel()
     local stage = level:GetStage() * 16 + level:GetStageType()
     local ended
@@ -1610,6 +1857,165 @@ local function track(status, now)
     else
         run.paused = nil
     end
+    return positions
+end
+
+-- A map hold is observed, not consumed. Chat still owns completion and the
+-- game's native minimap still owns its press, release and zoom transitions.
+local partySheet, partyHead
+local SIGNAL = {
+    [0] = { 0.42, 0.37, 0.32 },
+    { 0.60, 0.14, 0.12 },
+    { 0.66, 0.32, 0.08 },
+    { 0.34, 0.45, 0.12 },
+    { 0.12, 0.41, 0.18 },
+}
+local function playerInk(number)
+    local rgb = M.playerColor(number)
+    return KColor(rgb[1] / 255, rgb[2] / 255, rgb[3] / 255, 1)
+end
+
+local function drawParty(font, status, bounds, rows)
+    if not partySheet then
+        partySheet = Sprite()
+        partySheet:Load("gfx/ui/main menu/seedunlockpaper.anm2", true)
+        partySheet:SetFrame("Idle", 0)
+        partyHead = Sprite()
+        partyHead:Load("gfx/ui/coop menu.anm2", true)
+        partyHead.Scale = Vector(0.45, 0.45)
+    end
+    local x = bounds.x
+    -- The paper frame includes transparent margins and an off-centre pivot.
+    -- Fit its printable area, not the full texture, to the ten-row bounds.
+    partySheet.Scale = Vector(bounds.width / 236, bounds.height / 104)
+    partySheet:Render(Vector(x + bounds.width / 2, bounds.y + bounds.height * 0.55))
+    for index, row in ipairs(rows) do
+        local y = bounds.y + LIST_INSET + (index - 1) * ROW_HEIGHT
+        local bars = M.wanBars(status["network" .. row.seat])
+        for i = 1, 4 do
+            local high = i * 2 + 1
+            local live = i <= bars
+            rect(
+                x + 11 + 3 * i,
+                y + 12 - high,
+                2,
+                high,
+                SIGNAL[live and bars or 0],
+                live and 1 or bars == 0 and 0.85 or 0.35
+            )
+        end
+        partyHead:SetFrame("Main", row.head)
+        partyHead:RenderLayer(0, Vector(x + 37, y + 11))
+        shadowed(font, "P" .. row.number, x + 48, y + 2, 1, playerInk(row.number))
+        font:DrawStringUTF8(
+            row.name,
+            x + 71,
+            y + 2,
+            row.seat == status.slot and GREEN or INK,
+            0,
+            false
+        )
+    end
+end
+
+local function partyList(font, status, mask, held, now, maps, character)
+    if not held then
+        run.heldSince = nil
+        return
+    end
+    run.heldSince = run.heldSince or now
+    if now - run.heldSince < HOLD_MS then
+        return
+    end
+    local members = status.connected & ~mask
+    local cache = run.list
+    if
+        not cache
+        or cache.runId ~= status.runId
+        or cache.members ~= members
+        or now >= cache.refresh
+    then
+        cache = {
+            runId = status.runId,
+            members = members,
+            refresh = now + NAME_REFRESH_MS,
+            rows = M.partyRows(status, mask, character, native.menu_player_name, measure(10)),
+        }
+        run.list = cache
+    end
+    local bounds = M.partyBounds(Isaac.GetScreenWidth(), Isaac.GetScreenHeight(), #cache.rows, maps)
+    if bounds then
+        drawParty(font, status, bounds, cache.rows)
+    end
+    return bounds
+end
+
+-- Use the same head ownership, local room and mirror transform as chat
+-- bubbles. The temporary local-view scope must not retain player objects.
+local function overhead(font, status, mask, heads, positions, maps, sheet)
+    local here = positions[tostring(status.slot)]
+    if not here or not heads then
+        return
+    end
+    local actors = {}
+    for seat = 0, status.players - 1 do
+        local key = tostring(seat)
+        local at, index = positions[key], heads[key]
+        if
+            index
+            and at
+            and at.index == here.index
+            and at.dimension == here.dimension
+            and (status.connected & (1 << seat)) ~= 0
+            and roster.shown(seat, mask)
+        then
+            local player = Isaac.GetPlayer(index)
+            if player and player.Visible then
+                actors[#actors + 1] = { number = roster.number(seat, mask), player = player }
+            end
+        end
+    end
+    if #actors == 0 then
+        return
+    end
+    local width, height = Isaac.GetScreenWidth(), Isaac.GetScreenHeight()
+    local occupied = {}
+    for _, map in pairs(maps) do
+        if map.alpha > 0 then
+            occupied[#occupied + 1] = {
+                x = map.left,
+                y = map.top,
+                width = map.right - map.left,
+                height = map.bottom - map.top,
+            }
+        end
+    end
+    if sheet then
+        occupied[#occupied + 1] = sheet
+    end
+    native.api_with_local_view(function()
+        local mirror = Game():GetRoom():IsMirrorWorld()
+        for _, actor in ipairs(actors) do
+            local point = Isaac.WorldToScreen(actor.player.Position)
+            local cx = mirror and width - point.X or point.X
+            local cy = point.Y - 14 - 30 * actor.player.SpriteScale.Y
+            if cx >= 0 and cx <= width and point.Y >= 0 and point.Y <= height then
+                local value = "P" .. actor.number
+                local scale = 0.85
+                local w = font:GetStringWidthUTF8(value) * scale
+                local x, y = modules["presentation/chat_layout"].avoidOverlap(
+                    cx - w / 2,
+                    cy,
+                    w,
+                    10,
+                    width,
+                    height,
+                    occupied
+                )
+                shadowed(font, value, x, y, scale, playerInk(actor.number))
+            end
+        end
+    end)
 end
 
 local function panelLabels(font, lang, status, mask, held, now)
@@ -1625,9 +2031,7 @@ local function panelLabels(font, lang, status, mask, held, now)
         local total = numberWidth + pingWidth + ((entry.label and entry.ping) and 4 or 0)
         x = math.max(1, math.min(width - total - 1, x))
         if entry.label then
-            local rgb = M.playerColor(entry.number)
-            local color = KColor(rgb[1] / 255, rgb[2] / 255, rgb[3] / 255, 1)
-            shadowed(font, entry.label, x, y, LABEL_SCALE, color, entry.alpha)
+            shadowed(font, entry.label, x, y, LABEL_SCALE, playerInk(entry.number), entry.alpha)
             x = x + numberWidth + 4
         end
         if entry.ping then
@@ -1682,8 +2086,9 @@ local function modeDown(lang)
     return ok and type(text) == "string" and text or nil
 end
 
-local function inRun(text, origin, status)
+local function inRun(text, origin, status, character)
     if status.phase ~= PHASE.running or not status.prepared then
+        run.heldSince, run.list = nil, nil
         return
     end
     runColors()
@@ -1694,10 +2099,11 @@ local function inRun(text, origin, status)
     local now = clock()
     local lang = M.lang()
     local mask = hidden()
-    local player = localPlayer(status)
+    local player, heads = localPlayer(status)
     local held = guarded("map", mapHeld, player) == true
-    track(status, now)
+    local positions = track(status, now)
     if run.waited then
+        run.heldSince = nil
         local floor = M.floorText(lang, run.waited)
         if floor then
             stripText(text, origin, floor, CANVAS_W / 2, BOTTOM_STRIP_Y, INK)
@@ -1705,6 +2111,17 @@ local function inRun(text, origin, status)
         return floor ~= nil
     end
     panelLabels(font, lang, status, mask, held, now)
+    local members = status.connected & ~mask
+    if members & (members - 1) ~= 0 and (status.pause or 0) == 0 and not Game():IsPaused() then
+        local maps = native.presentation_minimap()
+        local show = (held or Input.IsButtonPressed(Keyboard.KEY_TAB, 0))
+            and not _IsaacLanChatBusy()
+        local sheet =
+            guarded("party-list", partyList, font, status, mask, show, now, maps, character)
+        guarded("player-labels", overhead, font, status, mask, heads, positions, maps, sheet)
+    else
+        run.heldSince = nil
+    end
     local wait = M.pauseWait(lang, status, mask)
     if wait then
         pauseNote(text, origin, wait, now)
@@ -1799,7 +2216,7 @@ end
 
 -- Seam S85 (the menu is not shown, e.g. in a run): the run's labels and strips; after a game over on
 -- a dedicated server, a strip at the bottom of the death screen says when it goes back to the lobby.
-function M.overlay(text, origin, assets)
+function M.overlay(text, origin, assets, character)
     colors()
     if type(assets) == "table" then
         measured[10] = assets[10] or measured[10]
@@ -1812,7 +2229,7 @@ function M.overlay(text, origin, assets)
     if type(mode) == "table" and type(mode.pauseOverlay) == "function" then
         guarded("mode-pause", mode.pauseOverlay)
     end
-    local floorShown = guarded("run", inRun, text, origin, status)
+    local floorShown = guarded("run", inRun, text, origin, status, character)
     local module = modules["netfix/dedicated_host"]
     local remaining = module
         and type(module.guestExitRemaining) == "function"
@@ -1921,7 +2338,7 @@ local function marks()
     local positions = native.rooms_positions()
     for _, map in pairs(native.presentation_minimap()) do
         local rooms, order = {}, {}
-        for seat = 0, math.min(status.players or 0, roster and roster.MAX or 8) - 1 do
+        for seat = 0, math.min(status.players or 0, roster and roster.MAX or native.max_players) - 1 do
             local at = positions[tostring(seat)]
             if
                 at

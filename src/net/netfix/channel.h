@@ -5,7 +5,7 @@
 #include <optional>
 
 // Main-thread view of the netfix links of one session. The host has one link
-// per guest seat (slots 1..7); a guest has exactly one link, to the host, which
+// per guest seat (slots 1..maxPlayers-1); a guest has exactly one link, to the host, which
 // it addresses as slot 0. Nothing here touches sockets or ENet.
 namespace isaac::netfix {
 struct Route {

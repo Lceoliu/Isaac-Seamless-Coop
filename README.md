@@ -2,6 +2,10 @@
 
 这是单独发行的联机平台。它提供普通合作、Steam / IP 联机、房间和玩家状态同步、联机菜单及玩法接入点；不包含云顶以撒的商店、经济、选秀或 PvP 规则。
 
+![图 1：房主输入到画面提交，移动 1 px / 4 px 的均值 ± 标准差（ms）。单机 42.87 ± 8.51 / 100.99 ± 0.42，Isaac LAN 75.71 ± 8.09 / 126.61 ± 8.09，Seamless Coop 43.29 ± 8.40 / 101.86 ± 1.55。两组官方联机按旧版双人缓冲估算为 143 / 201，不含额外等待；4 px 若多等 1 帧或 3 帧则约为 234 或 301。Steam SDR 未实测。](docs/host-latency.svg)
+
+![表 2：官方、Isaac LAN、Seamless Coop 最多支持 4、8、10 人。后两者支持 Mod 和同层重连；Seamless Coop 另有 Tab 队友头像和无人值守服务器。](docs/coop-features.svg)
+
 ## Windows 安装
 
 1. 从 [GitHub Releases](https://github.com/Lceoliu/Isaac-Seamless-Coop/releases/latest) 下载 Windows x86 安装器（文件名以 `-Setup.exe` 结尾），双击打开。首页自动检测 Steam 目录，显示游戏版本、已装平台版本和包内版本。也可以粘贴目录或点击「浏览…」选择 `isaac-ng.exe`。

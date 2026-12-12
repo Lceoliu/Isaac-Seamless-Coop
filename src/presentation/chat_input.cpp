@@ -471,6 +471,9 @@ std::optional<LRESULT> event(HWND hwnd, UINT message, WPARAM key, LPARAM data) {
     // Releases paired with captured presses were consumed above.
     return {};
 }
+bool copyInvitation(std::string_view code) {
+    return copyText(code);
+}
 void beginField(TextField kind, std::string_view value) {
     cancelComposition();
     clearTogglePress();

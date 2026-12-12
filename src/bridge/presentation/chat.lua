@@ -33,6 +33,8 @@ return function(deps, layout)
         { text = rgb(0xdcb5ed), bubble = rgb(0x644076) },
         { text = rgb(0x9fdbd9), bubble = rgb(0x225b59) },
         { text = rgb(0xe9aaca), bubble = rgb(0x763755) },
+        { text = rgb(0x85c7ca), bubble = rgb(0x235057) },
+        { text = rgb(0xdb976c), bubble = rgb(0x643d2c) },
     }
     local scale = 0.85
     local shownEmotes = {}

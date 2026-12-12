@@ -249,7 +249,7 @@ local function restartRound(stripSeat0)
     local members = s.restartMembers
     local function vote(slot)
         -- A guest's vote message: kind 1, the run, the generation the host sent, the members mask.
-        inbox[#inbox + 1] = { slot, string.pack(">Bc32I4BB", 1, s.runId, 1, members, 0) }
+        inbox[#inbox + 1] = { slot, string.pack(">Bc32I4I2I2", 1, s.runId, 1, members, 0) }
     end
     vote(1)
     s = hostStatus()

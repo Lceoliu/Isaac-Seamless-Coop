@@ -136,7 +136,7 @@ inline StartEnvelope readStart(Reader& r) {
     value.run = r.string();
     value.epoch = r.u32();
     value.settings.firstTick = r.u32();
-    value.settings.connected = r.u8();
+    value.settings.connected = r.u16();
     value.size = r.u32();
     value.checksum = r.u64();
     if (value.run.size() != 32)

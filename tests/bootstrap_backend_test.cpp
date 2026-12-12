@@ -164,7 +164,7 @@ void loop() {
         localSlot = virtualized ? 1 : 0;
         render(game.data());
         expect({"input.begin", "present", "frontend.prepare", "rooms.render", "render.foreground",
-                "frontend.render", "input.end"});
+                "present.finish", "frontend.render", "input.end"});
         require(inputView == -1 && !bootstrap::scopeActive(), "Render view escaped its scope");
         failRender = true;
         rejects([&] { render(game.data()); }, "Native render failure disappeared");
@@ -254,7 +254,7 @@ void probes() {
     localSlot = 1;
     render(game.data());
     expect({"input.begin", "present", "frontend.prepare", "rooms.render", "render.background",
-            "frontend.render", "input.end"});
+            "present.finish", "frontend.render", "input.end"});
     failRender = true;
     rejects([&] { render(game.data()); }, "Probe render failure disappeared");
     failRender = false;
@@ -319,6 +319,9 @@ namespace isaac::runtime {
 bool steadyDedicatedHostScene() { return false; }
 int localViewSlot() {
     return localSlot;
+}
+void finishPresent() {
+    events.emplace_back("present.finish");
 }
 void present() {
     events.emplace_back("present");
