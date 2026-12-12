@@ -159,7 +159,14 @@ def bundle_backends(index, *, allow_legacy=False):
     if (
         index.get("format") == 3
         and index.get("backends") == list(RELEASE_BACKENDS)
-        and index.keys() <= {"format", "backends", "files"}
+        and (
+            index.keys() <= {"format", "backends", "files"}
+            or (
+                index.keys() == {"format", "backends", "files", "release", "previous"}
+                and isinstance(index["release"], dict)
+                and index["release"].get("product") == "Isaac-Seamless-Coop"
+            )
+        )
     ):
         return RELEASE_BACKENDS
     if allow_legacy:

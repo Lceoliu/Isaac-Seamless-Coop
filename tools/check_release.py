@@ -70,6 +70,7 @@ SYSTEM_DLLS = {
     "iphlpapi.dll",
     "kernel32.dll",
     "msvcrt.dll",
+    "ntdll.dll",  # Windows stack capture and version checks in the bundled x86 runtime.
     "opengl32.dll",
     "shell32.dll",
     "user32.dll",
@@ -160,7 +161,9 @@ def check_payload(zipped, root, prefix, backend, tag, require_stripped, bundled)
 def check(archive, tag, *, require_stripped=False, allow_legacy=False):
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
         raise ValueError("Expected a version tag such as v0.1.0")
-    standard = release_name(tag) + ".zip"
+    coop_name = f"Isaac-Seamless-Coop-{tag}-windows-x86.zip"
+    coop = archive.name == coop_name
+    standard = coop_name if coop else release_name(tag) + ".zip"
     legacy_names = {
         standard: DEFAULT_BACKEND,
         f"Isaac-LAN-{tag}-j835-windows-x86.zip": "repentance",
@@ -177,6 +180,14 @@ def check(archive, tag, *, require_stripped=False, allow_legacy=False):
         if root + "payload.json" not in names:
             raise ValueError("Release archive contains missing or unexpected files")
         index = json.loads(zipped.read(root + "payload.json"))
+        if coop:
+            revision = Path(__file__).resolve().parents[1] / "netfix/VERSION"
+            if index.get("format") != 3 or index.get("release") != {
+                "product": "Isaac-Seamless-Coop",
+                "version": tag[1:],
+                "revision": int(revision.read_text(encoding="ascii")),
+            }:
+                raise ValueError("Seamless Coop release identity differs")
         legacy = allow_legacy and index.get("format") == 1
         if legacy:
             backend = index.get("backend")
@@ -191,6 +202,8 @@ def check(archive, tag, *, require_stripped=False, allow_legacy=False):
                 raise ValueError("Unexpected release archive name for a bundle")
             backends = bundle_backends(index, allow_legacy=allow_legacy)
             expected = bundle_files(backends)
+            if coop:
+                expected |= {"NOTICE-Seamless-Coop.txt", "README-Seamless-Coop.md"}
             directories = {b: root + f"backends/{b}/" for b in backends}
         if allow_legacy and not any(root + name in names for name in STEAM_LOG_TOOLS):
             expected = expected - STEAM_LOG_TOOLS

@@ -1,0 +1,96 @@
+name: Seamless Coop release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Match source version and release notes
+        id: version
+        run: |
+          $tag = 'v' + (Get-Content VERSION -Raw -Encoding utf8).Trim()
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw 'Invalid VERSION' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne $tag) { throw 'Tag differs from VERSION' }
+          if (!(Test-Path ".github/release-notes/$tag.md" -PathType Leaf)) { throw 'Missing release notes' }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+      - name: Prepare the x86 Windows toolchain
+        run: |
+          $file = "i686-13.2.0-release-win32-dwarf-msvcrt-rt_v11-rev1.7z"
+          $archive = Join-Path $env:RUNNER_TEMP $file
+          Invoke-WebRequest "https://github.com/niXman/mingw-builds-binaries/releases/download/13.2.0-rt_v11-rev1/$file" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '7184EBADD550BFA34B5060F8C3C8CCAA7427D7B838E52AAACC3B4F31A037D284') { throw 'Compiler archive checksum mismatch' }
+          7z x $archive "-o$env:RUNNER_TEMP" -y -bso0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "$env:RUNNER_TEMP\mingw32\bin" >> $env:GITHUB_PATH
+          python -m pip install pefile==2024.8.26
+      - name: Build and verify both game backends and Setup
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          go version
+          i686-w64-mingw32-g++ --version
+          pwsh -NoProfile -File tools/build_windows_release.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $stem = "Isaac-Seamless-Coop-$env:TAG-windows-x86"
+          python tools/check_release.py "dist/$stem.zip" --tag $env:TAG --require-stripped
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Push-Location dist
+          Get-FileHash -Algorithm SHA256 -LiteralPath "$stem-Setup.exe", "$stem.zip" |
+            ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content -Encoding ascii SHA256SUMS.txt
+          Pop-Location
+          Get-Content dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        with:
+          name: windows-x86-release
+          if-no-files-found: error
+          path: |
+            dist/*-Setup.exe
+            dist/*.zip
+            dist/*.zip.sha256
+            dist/SHA256SUMS.txt
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x86-release
+          path: dist
+      - name: Verify artifacts and publish the approved notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          stem="Isaac-Seamless-Coop-$TAG-windows-x86"
+          (cd dist && sha256sum -c SHA256SUMS.txt && sha256sum -c "$stem.zip.sha256")
+          gh release create "$TAG" "dist/$stem-Setup.exe" "dist/$stem.zip" \
+            "dist/$stem.zip.sha256" dist/SHA256SUMS.txt \
+            --verify-tag --title "Seamless Coop $TAG" \
+            --notes-file ".github/release-notes/$TAG.md"
