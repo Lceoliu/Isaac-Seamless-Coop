@@ -569,6 +569,34 @@ do
     equal(e.commands[1].value, "0:A" .. string.rep("B", 11) .. "A", "d-pad join after correction")
 end
 do
+    local opts = { mouse = { x = 180, y = 155 } }
+    local e = makeEnv(opts)
+    _IsaacLan.net_roomcode = function() end
+    for _ = 1, 3 do
+        e.draw(nil, Key.down)
+    end
+    e.draw(nil, Key.enter)
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.enter)
+    e.draw()
+    expect(e.hasText("I/1"), "pad must show the 1 alias for I")
+    equal(e.textOps[#e.textOps].kind, "room_code", "pad listens for keyboard paste")
+    e.draw(nil, Key.down)
+    e.draw(nil, Key.enter)
+    equal(e.textOps[#e.textOps].val, "I", "pad inserts the canonical letter")
+    e.draw(nil, 0, false, false, "I")
+    equal(e.mod.getState().modal, "code_pad", "pad echo keeps controller navigation")
+    e.draw(nil, 0, false, false, "abcd-efgh-1jklm")
+    equal(e.mod.getState().modal, "room_code", "paste takes over from pad")
+    equal(#e.commands, 0, "paste must not join implicitly")
+    e.draw(nil, 0, false, true, "abcd-efgh-1jklm")
+    equal(e.textOps[#e.textOps].op, "begin", "hover cannot steal text focus")
+    e.draw(nil, Key.enter, false, false, "cmmu-kuqptj0dw")
+    equal(e.commands[1] and e.commands[1].value, "0:CMMUKUQPTJODW", "aliases never reach the wire")
+    equal(#e.commands, 1, "one join per confirmation")
+end
+do
     local e = makeEnv({ optionsLang = "de" })
     e.draw()
     expect(e.hasText("Play with Friends"), "Auto uses English for other game languages")

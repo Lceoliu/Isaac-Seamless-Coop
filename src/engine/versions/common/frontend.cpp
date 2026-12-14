@@ -184,7 +184,7 @@ int testUpdateNotice(lua_State* L) {
     }
     return 0;
 }
-void captureMenuKey() {
+void captureMenuKey(bool controllersOnly = false) {
     for (const auto& [action, key] : {std::pair{input::action::menuConfirm, VK_RETURN},
                                       {input::action::menuBack, VK_ESCAPE},
                                       {input::action::menuLeft, VK_LEFT},
@@ -192,7 +192,7 @@ void captureMenuKey() {
                                       {input::action::menuUp, VK_UP},
                                       {input::action::menuDown, VK_DOWN},
                                       {input::action::menuRightShoulder, 'E'}})
-        if (input::menuTriggered(action)) {
+        if (input::menuTriggered(action, controllersOnly)) {
             menuKey = key;
             break;
         }
@@ -208,7 +208,9 @@ bool updateInputReleased() {
 int beginText(lua_State* L) {
     const char* value = lua.toString(L, 1, nullptr);
     const char* field = lua.toString(L, 2, nullptr);
-    const auto kind = field && std::strcmp(field, "seed") == 0    ? chat_input::TextField::seed
+    const auto kind = field && std::strcmp(field, "room_code") == 0
+                          ? chat_input::TextField::roomCode
+                      : field && std::strcmp(field, "seed") == 0  ? chat_input::TextField::seed
                       : field && std::strcmp(field, "port") == 0  ? chat_input::TextField::port
                       : field && std::strcmp(field, "label") == 0 ? chat_input::TextField::label
                                                                   : chat_input::TextField::address;
@@ -334,6 +336,12 @@ void __attribute__((fastcall)) gameMenuUpdate(void* menu, void*) {
         // cannot commit a field or move the selection while it is being typed.
         menuText = chat_input::fieldText();
         menuKey = chat_input::fieldKey();
+        // Keep the letter grid navigable while keyboard text and paste are captured.
+        if (chat_input::editingRoomCode()) {
+            if (!menuKey)
+                captureMenuKey(true);
+            return;
+        }
         // Controller confirmation/cancel still work without keyboard bindings.
         if (input::menuTriggered(input::action::menuConfirm, true))
             menuKey = VK_RETURN;

@@ -21,8 +21,18 @@ local MAX = (native and native.max_players) or 10
 M.MAX = MAX
 -- Per-seat fields of the session status (src/runtime/session.cpp net_poll: name .. seat), moved to
 -- their display positions by M.view. tests/netfix/test_netfix_wraps.py keeps this list complete.
-M.SEAT_FIELDS =
-    { "character", "choice", "ready", "random", "marks", "ping", "network", "sync", "eligible" }
+M.SEAT_FIELDS = {
+    "character",
+    "choice",
+    "ready",
+    "random",
+    "marks",
+    "ping",
+    "network",
+    "sync",
+    "eligible",
+    "roomPeer",
+}
 -- Rules and challenges that would count the server as a player (UI survey rows 24, 25, 32); not
 -- offered in a dedicated session (DESIGN_UI 3.3).
 M.NOT_OFFERED_RULES = { lootRoll = true, autoTeleport = true }

@@ -693,6 +693,8 @@ function Remove-Item {
         (run / "runtime.log").write_text(
             line
             + "steam_p2p=admitted link=7 state=1 end_reason=0\n"
+            + line
+            + "network_route=udp role=host peer_slot=1 enet_rtt_ms=4 session_rtt_ms=6 sync_ms=32\n"
             + "unrelated game data\n" * 80000
             + line
             + r"network_failure=read C:\Users\Jane Doe\file for 76561198000000000"
@@ -709,6 +711,7 @@ function Remove-Item {
         self.assertIn("steam_lobby=previous", events)
         self.assertIn("steam_lobby=current", events)
         self.assertIn("steam_p2p=admitted", events)
+        self.assertIn("network_route=udp role=host peer_slot=1 enet_rtt_ms=4", events)
         self.assertLess(events.index("steam_p2p=admitted"), events.index("steam_lobby=previous"))
         self.assertIn("%USERPROFILE%", events)
         for unrelated in ("stale", "Jane Doe", "76561198000000000", "unrelated game data"):

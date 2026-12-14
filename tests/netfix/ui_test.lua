@@ -311,6 +311,34 @@ do
             nil,
             "The host left",
         },
+        {
+            "code_routes_failed",
+            { error = "Room code: Direct and relay connections failed" },
+            { code = "ABCDEFGHIJKLM" },
+            "直连和中继均未连通",
+            "请重试，或改用 Steam 好友房",
+            "Direct and relay failed",
+        },
+        {
+            "code_direct_failed",
+            { error = "Room code: UDP direct connection failed; use a Steam friends room" },
+            { code = "ABCDEFGHIJKLM" },
+            "房间码有效，直连超时",
+            "请改用 Steam 好友房",
+            "Direct connection timed out",
+        },
+        {
+            "code_closed",
+            { error = "Room code: room service 404: unknown or expired room" },
+            { code = "ABCDEFGHIJKLM" },
+            "房间码已失效",
+        },
+        {
+            "code_full",
+            { error = "Room code: room service 409: room full" },
+            { code = "ABCDEFGHIJKLM" },
+            "房间已满",
+        },
         { "host_left", { error = "Peer left the session" }, inRoom, "房主离开了" },
         -- The host removed this guest after 60 s of loading (net/session.cpp, "Peer: " + reason).
         {
@@ -1270,6 +1298,43 @@ do
     now, paths = 600, '{"10":{"Mode":"direct-lan"},"2":{"Mode":"direct-public"}}'
     frame(2)
     equal(lines[250], "直连 P2 P10", "live change and numeric order")
+    now, paths =
+        1200, '{"2":{"Mode":"relay-udp"},"3":{"Mode":"direct-lan"},"4":{"Mode":"relay-tls"}}'
+    frame(2)
+    equal(lines[250], "直连 P3  中继 P2 P4", "relay is not direct")
+    now, paths = 1800, '{"2":{"Mode":"direct-lan"},"4":{"Mode":"direct-public"}}'
+    frame(2)
+    equal(lines[250], "直连 P2 P4", "switch back to direct")
+    now, paths = 2400, '{"4":{"Mode":"relay-tls"},"2":{"Mode":"direct-public"}}'
+    world.status = {
+        phase = 2,
+        transport = "roomcode",
+        players = 3,
+        hosting = 1,
+        roomPeer0 = 0,
+        roomPeer1 = 4,
+        roomPeer2 = 2,
+    }
+    M.layout(ui, world.status, {}, 89, 23, "")
+    M.draw(text, menuLocale(false, "zh"), ui, {}, {}, nil, text)
+    equal(lines[250], "直连 P3  中继 P2", "transport IDs are not seats")
+    local tab = M.partyRows(
+        { players = 2, connected = 3, character0 = 0, character1 = 1 },
+        0,
+        function()
+            return "Test"
+        end,
+        function()
+            return ""
+        end,
+        function(s)
+            return #s
+        end,
+        { [2] = "relay" },
+        "zh"
+    )
+    equal(tab[1].name, "Test", "host has no invented route to itself")
+    equal(tab[2].name, "Test  中继", "Tab shows relay")
     equal(#world.saved, 0, "code lobby never saves an earlier IP")
     world.status = { phase = 4, error = "Peer left the session", transport = "roomcode" }
     local owned, labels, rows, _, commands = rowsOf(M, "lan", world.status)

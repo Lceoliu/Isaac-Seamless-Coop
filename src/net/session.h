@@ -40,6 +40,7 @@ class Session {
     const std::shared_ptr<DatagramRoute>& route() const;
     bool onSteam() const;
     std::span<const std::string> accountSeats() const;
+    unsigned roomEndpoint(unsigned seat) const;
     PlayerRoster playerRoster() const;
     void poll();
     void close();

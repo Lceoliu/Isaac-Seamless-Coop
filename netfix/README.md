@@ -7,7 +7,7 @@
 | 文件 | 作用 |
 |---|---|
 | [`PRODUCT`](PRODUCT) | 定义发行包名与产品名称（`Seamless Coop`） |
-| [`VERSION`](VERSION) | 当前平台扩展修订号（`29`），与平台版本号共同构成完整构建标识 |
+| [`VERSION`](VERSION) | 当前平台扩展修订号（`30`），与平台版本号共同构成完整构建标识 |
 | [产品默认配置](netfix.product.ini) | 产品安装器随包默认开启的开关集合；玩家已有 `isaac-lan/seamless-coop.ini` 缺失新键时通过 `withProductDefaults()` 自动补齐，显式写过的值保持不变 |
 | [完整开关模板](netfix.example.ini) | 全部 16 个 `[features]` 开关的完整说明与默认值模板（全部默认 `false`） |
 

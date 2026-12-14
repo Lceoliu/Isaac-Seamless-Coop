@@ -1724,6 +1724,30 @@ void roomCommands() {
     });
     require(*received == request, "Native room command changed source or animation");
     require(!g.peers[0]->takeRoomRequests()[1], "Room command repeated after consumption");
+    RoomRequest walk{1, 0, 0, 0, 84, 71, false};
+    const auto expectWalk = [&] {
+        require(g.peers[1]->requestRoom(walk), "Door request failed");
+        until([&] {
+            g.poll();
+            return g.peers[0]->takeRoomRequests()[1] == walk;
+        });
+    };
+    expectWalk();
+    require(g.peers[1]->requestRoom(walk), "Repeated door callback should be idempotent");
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(45);
+    do {
+        g.poll();
+        require(!g.peers[0]->takeRoomRequests()[1], "Duplicate walk crossed the wire");
+        Sleep(1);
+    } while (std::chrono::steady_clock::now() < end);
+    Sleep(130);
+    expectWalk(); // No response: the same door can be requested again.
+    walk.destination = 85;
+    expectWalk();
+    require(g.peers[1]->submit(0, {}, InputRoom{1, 85, 0}), "Destination input failed");
+    require(g.peers[1]->submit(1, {}, InputRoom{1, 84, 0}), "Return input failed");
+    expectWalk();
+    std::puts("PASS repeated walk coalesced; new destination and re-entry accepted");
     std::puts("PASS native Mod room requests retain source and owner; commands consume once");
 }
 void inputRooms() {

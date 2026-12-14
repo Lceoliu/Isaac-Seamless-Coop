@@ -507,8 +507,12 @@ void publishState() {
     const auto batchStart = measure ? InputClock::now() : InputClock::time_point{};
     unsigned published = 0;
     for (unsigned slot = 1; slot < session->players(); ++slot) {
-        if (!(simulatedMask & session->connectedMask() & (1u << slot)) ||
-            !session->captureRequested(slot))
+        auto& previous = view.publications[slot];
+        if (!(simulatedMask & session->connectedMask() & (1u << slot))) {
+            previous = {};
+            continue;
+        }
+        if (!session->captureRequested(slot))
             continue;
         const int top = lua.getTop(state);
         const auto began = InputClock::now();
@@ -544,7 +548,26 @@ void publishState() {
         // netfix-seam:begin S18 diagnostics: a captured view handed to the network layer
         NETFIX_DIAG(viewPublished(slot, packet.tick, packet.inputSequence));
         // netfix-seam:end S18
-        session->publish(slot, std::move(packet), immediate);
+        if (!session->publish(slot, std::move(packet), immediate)) {
+            lua.setTop(state, top);
+            continue;
+        }
+        const auto now = InputClock::now();
+        // A gap between offers is not a network RTT. Tick distance includes
+        // capture backpressure; the phase times describe only the latest tick.
+        if (previous.at != InputClock::time_point{} && currentTick > previous.tick &&
+            now - previous.at >= std::chrono::milliseconds(80) && logger) {
+            const auto ms = [](InputClock::duration t) {
+                return std::to_string(std::chrono::duration<double, std::milli>(t).count());
+            };
+            logger("host_view_gap slot=" + std::to_string(slot) +
+                   " tick=" + std::to_string(currentTick) +
+                   " ticks=" + std::to_string(currentTick - previous.tick) + " gap_ms=" +
+                   ms(now - previous.at) + " simulation_ms=" + ms(simulationEndedAt - consumedAt) +
+                   " half_wait_ms=" + ms(halfBeganAt - simulationEndedAt) + " half_to_capture_ms=" +
+                   ms(began - halfBeganAt) + " capture_ms=" + ms(now - began));
+        }
+        previous = {now, currentTick};
         ++published;
         lua.setTop(state, top);
     }
@@ -852,8 +875,7 @@ void updateOne(const backend::Call& original) {
     // Later polls can receive the next controls before this frame is sent.
     // Acknowledgements describe the controls used by this simulation step.
     consumedInputSequences = session->inputSequences();
-    if (diagnostics::enabled())
-        consumedAt = InputClock::now();
+    consumedAt = InputClock::now();
     // netfix-seam:begin S17 diagnostics: the inputs this logic tick consumes
     NETFIX_DIAG(inputConsumed(frame->tick, frame->players, consumedInputSequences));
     // netfix-seam:end S17
@@ -864,10 +886,13 @@ void updateOne(const backend::Call& original) {
     const auto requests = session->takeRoomRequests();
     for (unsigned slot = 1; slot < frame->players; ++slot)
         if (requests[slot]) {
-            const bool accepted = rooms::receiveRoomRequest(slot, *requests[slot]);
+            const auto& request = *requests[slot];
+            const auto reason = rooms::receiveRoomRequest(slot, request);
             if (logger)
-                logger("mod_room_command slot=" + std::to_string(slot) +
-                       " accepted=" + std::to_string(accepted));
+                logger("mod_room_command slot=" + std::to_string(slot) + " accepted=" +
+                       std::to_string(!reason) + " from=" + std::to_string(request.source) +
+                       " to=" + std::to_string(request.destination) +
+                       " reason=" + (reason ? reason : "queued"));
         }
     // A door transfer can finish while source-room input is still in flight.
     // Resume movement/item edges only from destination-room inputs. Held fire
@@ -947,25 +972,38 @@ void updateOne(const backend::Call& original) {
         original();
     }
     presentation::items::advance();
-    rooms::finishFrame();
+    const bool measureTransfer = diagnostics::enabled();
+    const auto finishAt = measureTransfer ? InputClock::now() : InputClock::time_point{};
+    const bool movedLocal = rooms::finishFrame();
+    if (movedLocal && measureTransfer)
+        diagnostics::sample(
+            "host.local_room_finish",
+            std::chrono::duration<double, std::milli>(InputClock::now() - finishAt).count());
     integrationCallback("_IsaacLanChallengeStep");
     view.pendingHalf = view.gated && !view.playingCinematic;
+    simulationEndedAt = InputClock::now();
     if (view.pendingHalf && diagnostics::enabled()) {
-        simulationEndedAt = InputClock::now();
         diagnostics::sample(
             "host.simulation",
             std::chrono::duration<double, std::milli>(simulationEndedAt - consumedAt).count());
     }
-    // Experimental player-host path: finish the native half exactly once.
-    // Keep normal interpolation on by default until local camera cadence is checked.
+    // The first draw of a new room can block. Publish the move before that
+    // draw, then let the next tick catch up without another half-frame wait.
+    // halfCompleted consumes pendingHalf, so both ticks still publish once.
+    const bool afterLocalMove = std::exchange(view.afterLocalMove, false);
     static const bool earlyPlayerHalf = [] {
         const char* value = std::getenv("SC_EARLY_PLAYER_HALF");
-        return value && std::string_view(value) == "1";
+        return !value || std::string_view(value) != "0";
     }();
-    if (view.pendingHalf &&
-        (lowLatencyDedicatedHost() ||
-         (earlyPlayerHalf && !netfix::dedicated::enabled() && steadyDedicatedHostScene())))
+    if (!view.pendingHalf)
+        return;
+    if (lowLatencyDedicatedHost()) {
         runHalf();
+    } else if ((movedLocal || afterLocalMove || earlyPlayerHalf) && !netfix::dedicated::enabled() &&
+               steadyDedicatedHostScene()) {
+        view.afterLocalMove = movedLocal;
+        runHalf();
+    }
 }
 void update(const backend::Call& original) {
     try {
@@ -1419,6 +1457,8 @@ int poll(lua_State* L) {
         integer(("character" + std::to_string(i)).c_str(),
                 session ? session->settings().characters[i] : 0);
     for (unsigned i = 0; i < lan::maxPlayers; ++i) {
+        if (session && session->route() && !session->onSteam())
+            integer(("roomPeer" + std::to_string(i)).c_str(), session->roomEndpoint(i));
         integer(("choice" + std::to_string(i)).c_str(),
                 session ? session->choices()[i].character : 0);
         integer(("ready" + std::to_string(i)).c_str(),
@@ -2617,8 +2657,9 @@ void roomLeaving() {
         integrationCallback("_IsaacLanRoomLeaving");
 }
 void halfStarted() {
-    if (view.pendingHalf && diagnostics::enabled()) {
+    if (view.pendingHalf)
         halfBeganAt = InputClock::now();
+    if (view.pendingHalf && diagnostics::enabled()) {
         diagnostics::sample(
             "host.half_wait",
             std::chrono::duration<double, std::milli>(halfBeganAt - simulationEndedAt).count());

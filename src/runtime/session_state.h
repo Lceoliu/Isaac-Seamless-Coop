@@ -3,6 +3,7 @@
 #include "runtime/pending_archive.h"
 #include "runtime/progression.h"
 #include <optional>
+#include <array>
 #include <chrono>
 #include <utility>
 namespace isaac::runtime {
@@ -20,7 +21,12 @@ struct LaunchState {
 };
 // View caches end at close; personal-save protection outlives MC_PRE_GAME_EXIT.
 struct SessionView {
-    bool gated = false, pendingHalf = false;
+    bool gated = false, pendingHalf = false, afterLocalMove = false;
+    struct Publication {
+        std::chrono::steady_clock::time_point at{};
+        std::uint32_t tick = 0;
+    };
+    std::array<Publication, lan::maxPlayers> publications{};
     bool playingEnding = false, playingCinematic = false, cinematicReady = false;
     std::uint32_t floorEpoch = 0;
     bool firstFloor = false;
@@ -28,7 +34,9 @@ struct SessionView {
     std::optional<lan::WorldState> authoritative, replicaPending;
     std::optional<unsigned> pendingChallengeFinish;
     void stop() {
-        gated = pendingHalf = playingEnding = playingCinematic = cinematicReady = false;
+        gated = pendingHalf = afterLocalMove = false;
+        publications = {};
+        playingEnding = playingCinematic = cinematicReady = false;
         pendingChallengeFinish.reset();
         firstFloor = false;
         autosaveFloor.reset();

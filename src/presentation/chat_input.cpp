@@ -26,8 +26,8 @@ void insertText(std::string value) {
         for (unsigned char c : value) {
             const bool digit = c >= '0' && c <= '9';
             const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-            if (*field == TextField::label     ? c >= 32 && c != 127
-                : *field == TextField::address ? lan::hostAddressCharacter(c)
+            if ((*field == TextField::label || editingRoomCode()) ? c >= 32 && c != 127
+                : *field == TextField::address                    ? lan::hostAddressCharacter(c)
                                                : digit || (*field == TextField::seed && letter))
                 filtered += *field == TextField::seed && c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c;
         }
@@ -143,8 +143,14 @@ void paste() {
             std::size_t length = 0;
             while (length < capacity && source[length])
                 ++length;
-            if (length < capacity)
+            if (length < capacity) {
+                // A pasted invite replaces the partial or previously failed code.
+                if (editingRoomCode() && length) {
+                    fieldEditor.anchor = 0;
+                    fieldEditor.cursor = fieldEditor.text.size();
+                }
                 insertText(utf8({source, length}));
+            }
             GlobalUnlock(memory);
         }
     } else if (memory)
@@ -303,7 +309,8 @@ std::optional<LRESULT> event(HWND hwnd, UINT message, WPARAM key, LPARAM data) {
         clearTogglePress();
         opened = wheel = false;
         submit = complete = false;
-        if (field)
+        // Copying the invite from another window must not dismiss its editor.
+        if (field && !editingRoomCode())
             fieldResult = VK_ESCAPE;
         consumedKeys = {};
         menuEscapePressed = false;
@@ -365,8 +372,15 @@ std::optional<LRESULT> event(HWND hwnd, UINT message, WPARAM key, LPARAM data) {
         SetCursor(LoadCursor(nullptr, IDC_ARROW));
         return TRUE;
     }
-    if (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP)
+    if (editingRoomCode() && message == WM_PASTE) {
+        paste();
         return 0;
+    }
+    if (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP) {
+        if (editingRoomCode())
+            return {};
+        return 0;
+    }
     if (message == WM_IME_SETCONTEXT)
         return DefWindowProcW(hwnd, message, key, data & ~ISC_SHOWUICOMPOSITIONWINDOW);
     if (message == WM_IME_STARTCOMPOSITION) {
@@ -483,9 +497,9 @@ void beginField(TextField kind, std::string_view value) {
     fieldResult = 0;
     fieldEditor.reset();
     fieldEditor.characterLimit = kind == TextField::address ? lan::maxHostAddressLength
-                                 : kind == TextField::label ? 48
-                                 : kind == TextField::port  ? 5
-                                                            : 8;
+                                 : (kind == TextField::label || editingRoomCode()) ? 48
+                                 : kind == TextField::port                         ? 5
+                                                                                   : 8;
     insertText(std::string(value));
 }
 void endField() {
@@ -494,6 +508,9 @@ void endField() {
     field.reset();
     fieldResult = 0;
     fieldEditor.reset();
+}
+bool editingRoomCode() {
+    return field == TextField::roomCode;
 }
 bool fieldActive() {
     return field.has_value();

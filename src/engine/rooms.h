@@ -18,7 +18,8 @@ bool bind(lua_State*, HMODULE);
 bool backgroundLoading();
 void withView(const std::function<void()>& draw, bool localPlayersOnly = false);
 void withMapPickups(const std::function<void()>& cache);
-void finishFrame();
+// True only for a committed local room move, never a floor or team transition.
+bool finishFrame();
 void presentCamera();
 void requestExit(bool save);
 void playEnding(unsigned ending);
@@ -40,7 +41,8 @@ bool withPlayer(unsigned slot, const std::function<void()>& call);
 bool withRoomPlayers(unsigned slot, const std::function<void()>& call);
 bool gatherForTransition(const std::function<void()>& begin);
 void protectArrivals(unsigned mask);
-bool receiveRoomRequest(unsigned slot, const lan::RoomRequest&);
+// Null on acceptance, otherwise a stable reason for the host log.
+const char* receiveRoomRequest(unsigned slot, const lan::RoomRequest&);
 bool checkpointReady();
 bool stateReady();
 int currentRoomIndex();

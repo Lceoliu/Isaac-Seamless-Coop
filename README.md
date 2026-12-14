@@ -9,15 +9,15 @@
 
 为《以撒的结合》（Repentance / Repentance+）打造的独立联机平台，支持直接和朋友跨房刷图，支持基于联机模式二次开发。
 
-![图 1：房主输入到画面提交，移动 1 px / 4 px 的均值 ± 标准差（ms）。单机 42.87 ± 8.51 / 100.99 ± 0.42，Isaac LAN 75.71 ± 8.09 / 126.61 ± 8.09，Seamless Coop 43.29 ± 8.40 / 101.86 ± 1.55。两组官方联机按旧版双人缓冲估算为 143 / 201，不含额外等待；4 px 若多等 1 帧或 3 帧则约为 234 或 301。Steam SDR 未实测。](docs/host-latency.svg)
+![图 1：房主输入到画面提交，移动 1 px / 4 px 的均值 ± 标准差（ms）。单机 42.87 ± 8.51 / 100.99 ± 0.42，Isaac LAN 75.71 ± 8.09 / 126.61 ± 8.09，Seamless Coop 43.29 ± 8.40 / 101.86 ± 1.55。两组官方联机按旧版双人缓冲估算为 143 / 201，不含额外等待；4 px 若多等 1 帧或 3 帧则约为 234 或 301。Steam SDR 未实测。另附 Seamless Coop 优化前后的客机操作确认与房主换房耗时柱状图。](docs/host-latency.svg)
 
-![表 2：官方、Isaac LAN、Seamless Coop 最多支持 4、8、10 人。后两者支持 Mod 和同层重连；Seamless Coop 另有 Tab 队友头像和无人值守服务器。](docs/coop-features.svg)
+![表 2：官方联机、Isaac LAN、Seamless Coop 最多支持 4、8、10 人。后两者支持 Mod 和同层重连。Seamless Coop 另有 Tab 头像与延迟、无人值守服务器、13 位房间码加入、IPv4 / IPv6 自动直连、按玩家中继和不退房切换线路。](docs/coop-features.svg)
 
 ## 为什么做这个平台
 
 [![官方 Repentance+ Steam 差评率](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Lceoliu/Isaac-Seamless-Coop/main/docs/badges/repplus-reviews.json)](https://store.steampowered.com/app/3353470)
 
-你以为联机体验差只是因为你的网络慢？并不是，让我们品鉴一下 N 社端出来的神秘小蓝人代码：
+你以为联机体验差只是因为你的网络慢？并不是，让我们品鉴一下 N 社端出来的神秘[小蓝人](https://isaac.huijiwiki.com/wiki/%3F%3F%3F)代码：
 
 1. **一人丢包，全队罚站**：只要有任意一个人丢包或慢了一帧，`MainLoopUpdate` 直接跳过 `Game::Update`，**全队原地冻住 / 慢动作干等这一个人**。
 2. **不接受迟到包**：收到比当前帧旧的输入包直接丢弃，所以按键后可能要等很久才能有反应。
@@ -65,6 +65,37 @@
 - 全部 15 个功能开关与扩展机制：[平台扩展与开关说明](netfix/README.md)
 - 代码目录分工与兼容边界：[架构与分层说明](docs/layers-and-compatibility.md)
 - 完整同步协议、Mod API 与开发文档：[文档索引](docs/README.md)
+
+<details>
+<summary>首次启动配置示例（config.ini）</summary>
+
+首次启动后，可编辑 `isaac-lan/config.ini`。修改后重启游戏生效。
+
+```ini
+[network]
+input_hz = 60
+
+[players]
+others_opacity = 100
+movement_prediction = true
+
+[logging]
+level = INFO
+
+[diagnostics]
+performance = false
+sample_interval_ms = 1000
+
+[chat]
+toggle_key = 192
+background_opacity = 70
+background_image =
+background_color = 231B18
+border_color = 79604C
+text_color = E8DFCB
+```
+
+</details>
 
 <details>
 <summary>从源码构建（面向开发者）</summary>

@@ -77,7 +77,7 @@ function Protect-Message([string]$Text) {
 
 $record = [regex]'^\[(?<time>\d{4}-\d\d-\d\d [^]]+)\] \[(?:DEBUG|INFO|WARN|ERROR)\] \[pid=\d+\]\s+(?<message>.+)$'
 $sample = [regex]'\bsteam_route=(?<route>direct|relay|SDR) pop=(?<pop>[-a-zA-Z0-9]+) rtt_ms=(?<rtt>-?\d+) max_jitter_us=(?<jitter>-?\d+) delivery_quality=(?<quality>-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?: link=(?<link>\d+))?(?=\s+steam_route=|\s*$)'
-$eventPrefix = '^(?:steam_lobby|steam_p2p|game_compatibility|game_lua|frontend_bridge|native_online_entry|state_authority|network_failure|network_return|network_departure|network_peer_removed|network_rejoin_rejected|network_end|network_engine_start|network_stall|native_exception|floor_save|session_save)(?:=| |$)'
+$eventPrefix = '^(?:steam_lobby|steam_p2p|game_compatibility|game_lua|frontend_bridge|native_online_entry|state_authority|network_route|network_failure|network_return|network_departure|network_peer_removed|network_rejoin_rejected|network_end|network_engine_start|network_stall|native_exception|floor_save|session_save)(?:=| |$)'
 function Read-LanLog($Launch, [string]$Run, [string]$Path) {
     $label = "$($Launch.Edition)/$($Launch.Name)/$Run"
     foreach ($line in (Read-LogWindow $Path $label)) {

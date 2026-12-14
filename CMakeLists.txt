@@ -686,6 +686,7 @@ add_custom_command(
             "${SC_GO_EXECUTABLE}" build -buildmode=c-archive -o "${SC_GO_ARCHIVE}" ./cmd/carrier
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/roomcode"
     DEPENDS ${SC_GO_SOURCES} "${CMAKE_SOURCE_DIR}/roomcode/go.mod"
+            "${CMAKE_SOURCE_DIR}/roomcode/go.sum"
     VERBATIM)
 add_custom_target(sc_roomcode_archive DEPENDS "${SC_GO_ARCHIVE}")
 add_dependencies(isaac_lan_net sc_roomcode_archive)

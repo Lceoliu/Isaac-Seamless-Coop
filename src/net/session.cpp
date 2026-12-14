@@ -87,6 +87,7 @@ struct Session::Impl {
     }();
     std::array<LatencySample, maxPlayers> networkLatency{}, syncLatency{};
     RouteLatencyWindow routeLatency;
+    Clock::time_point nextRouteLog{};
     Clock::time_point latencyAt = Clock::now() - std::chrono::seconds(1);
     std::uint32_t nextInput = 0, nextConsume = 0, committed = 0;
     std::optional<std::uint32_t> consumedLocal, verified;
@@ -98,6 +99,8 @@ struct Session::Impl {
     bool endingCompleted = false;
     std::optional<Ending> receivedEnding;
     std::array<std::optional<RoomRequest>, maxPlayers> roomRequests{};
+    std::optional<RoomRequest> sentWalk;
+    Clock::time_point sentWalkAt{};
     std::string integrationRun;
     std::uint32_t integrationEpoch = 0;
     SideChannel integration, communication, lifecycle;
@@ -194,6 +197,7 @@ struct Session::Impl {
         syncLatency = {};
         commands = {};
         roomRequests = {};
+        sentWalk.reset();
         receivedState.reset();
         receivedStage.reset();
         cinematicEpoch.reset();
@@ -288,8 +292,28 @@ struct Session::Impl {
         peer->sendMessage(w);
         return true;
     }
+    void logRouteLatency(Clock::time_point now) {
+        if (!logger || state != Phase::running || now < nextRouteLog)
+            return;
+        constexpr auto interval = std::chrono::seconds(5);
+        nextRouteLog = now + interval;
+        const char* transport = !route ? "udp" : route->steamIdentity() ? "steam" : "roomcode";
+        for (unsigned slot = 0; slot < playerCount; ++slot) {
+            const auto& peer = peers[slot];
+            if (!peer || !peer->accepted || !peer->pipe)
+                continue;
+            const auto seat = hosting ? slot : localSlot;
+            const auto rtt = peer->pipe->enetRttMs.load(std::memory_order_relaxed);
+            logger(std::string("network_route=") + transport +
+                   (hosting ? " role=host" : " role=client") +
+                   " peer_slot=" + std::to_string(slot) + " enet_rtt_ms=" + std::to_string(rtt) +
+                   " session_rtt_ms=" + std::to_string(networkLatency[seat].value(now)) +
+                   " sync_ms=" + std::to_string(syncLatency[seat].value(now)));
+        }
+    }
     void measureLatency() {
         const auto now = Clock::now();
+        logRouteLatency(now);
         if (!hosting) {
             if (state == Phase::running && localReady && peers[0] &&
                 now - latencyAt >= LatencySample::reportInterval) {
@@ -975,6 +999,7 @@ struct Session::Impl {
         }
     }
     void receiveStage(Stage value) {
+        sentWalk.reset();
         integrationEpoch = value.epoch;
         syncLatency = {};
         if (value.cinematic) {
@@ -1220,6 +1245,14 @@ std::span<const std::string> Session::accountSeats() const {
         return {};
     return std::span(impl->identities).subspan(1, impl->playerCount - 1);
 }
+unsigned Session::roomEndpoint(unsigned seat) const {
+    if (!impl->route || onSteam() || seat >= maxPlayers)
+        return 0;
+    if (!impl->hosting)
+        return seat == 0 ? 1 : 0;
+    const auto& peer = impl->peers[seat];
+    return peer && peer->accepted && peer->pipe ? peer->pipe->roomEndpoint : 0;
+}
 PlayerRoster Session::playerRoster() const {
     if (!impl->hosting)
         return {};
@@ -1359,6 +1392,12 @@ std::optional<Ending> Session::takeEnding() {
 bool Session::requestRoom(const RoomRequest& value) {
     if (impl->hosting || impl->state != Phase::running || !impl->localReady)
         return false;
+    // A held door can fire every logic step until the authority catches up.
+    // This channel is reliable. Do not extend the retry window on a duplicate.
+    const auto now = Clock::now();
+    if (!value.teleport && impl->sentWalk == value &&
+        now - impl->sentWalkAt < std::chrono::milliseconds(125))
+        return true;
     Writer w(Message::roomRequest);
     w.u8(value.stage);
     w.u8(value.type);
@@ -1368,6 +1407,12 @@ bool Session::requestRoom(const RoomRequest& value) {
     w.u16(static_cast<std::uint16_t>(value.destination));
     w.u8(value.teleport);
     impl->peers[0]->sendMessage(w);
+    if (value.teleport)
+        impl->sentWalk.reset();
+    else {
+        impl->sentWalk = value;
+        impl->sentWalkAt = now;
+    }
     return true;
 }
 std::array<std::optional<RoomRequest>, maxPlayers> Session::takeRoomRequests() {
@@ -1507,9 +1552,20 @@ void Session::poll() {
                             impl->receiveBulk(std::move(value));
                             p.packetAt = Clock::now();
                         });
-                    while (auto sample = p.pipe->samples.pop())
+                    while (auto sample = p.pipe->samples.pop()) {
                         if (impl->observer)
                             impl->observer(sample->name, sample->milliseconds);
+                        if (sample->milliseconds >= 80 && impl->logger &&
+                            (std::string_view(sample->name) == "world.enqueue_gap" ||
+                             std::string_view(sample->name) == "worker.service_gap")) {
+                            impl->logger(
+                                std::string(sample->name) + " slot=" + std::to_string(i) +
+                                " tick=" + std::to_string(sample->tick) +
+                                " gap_ms=" + std::to_string(sample->milliseconds) +
+                                " in_flight=" + std::to_string(p.pipe->world.flightStates.load()) +
+                                " oldest_ms=" + std::to_string(p.pipe->world.oldestMs.load()));
+                        }
+                    }
                     while (auto trace = p.pipe->traces.pop())
                         if (impl->logger && impl->debugLogs)
                             impl->logger("state_transfer slot=" + std::to_string(i) +
@@ -1919,6 +1975,10 @@ bool Session::submit(std::uint32_t sequence, const InputFrame& input,
         impl->sequences[0] = sequence;
         impl->inputRooms[0] = room;
     } else {
+        if (room && impl->sentWalk &&
+            (room->index != impl->sentWalk->source ||
+             room->dimension != impl->sentWalk->sourceDimension))
+            impl->sentWalk.reset();
         impl->peers[0]->submitInput({sequence, input, room});
         // netfix-seam:begin S14 diagnostics: the input message was queued for the network thread
         NETFIX_DIAG(inputSent(sequence));

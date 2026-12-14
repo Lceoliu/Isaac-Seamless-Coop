@@ -83,6 +83,7 @@ local function status(players, slot)
         s["character" .. seat] = seat < players and 20 + seat or 0
         s["ping" .. seat] = seat < players and seat * 10 or -1
         s["network" .. seat] = -1
+        s["roomPeer" .. seat] = 8 - seat
         s["sync" .. seat] = -1
         s["eligible" .. seat] = seat < players
     end
@@ -108,6 +109,7 @@ do
         view.choice1 == 0 and view.ready1 == 0,
         "1 person: position 2 holds an empty seat's values"
     )
+    expect(view.roomPeer0 == 7, "route follows the visible seat, not its connection order")
     expect(view.marks0 == nil, "1 person: seat 0's completion marks gone")
     expect(view.connected == 1 and view.players == 1, "1 person: connected / players renumbered")
     expect(view.port == 31710 and view.transport == "udp" and view.phase == 2, "other fields kept")

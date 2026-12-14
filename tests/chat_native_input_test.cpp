@@ -155,6 +155,17 @@ int main() {
     event(WM_KEYDOWN, VK_BACK);
     event(WM_KEYUP, VK_BACK);
     require(chat::fieldText().size() == 252, "Long address could not be edited");
+    chat::beginField(chat::TextField::roomCode, "AB");
+    event(WM_KILLFOCUS);
+    require(chat::fieldKey() == 0 && chat::fieldText() == "AB",
+            "Switching windows to copy an invite closed the editor");
+    for (const char c : std::string("CD-EFGH-1JKLM"))
+        event(WM_CHAR, c);
+    require(chat::fieldText() == "ABCD-EFGH-1JKLM", "Room-code field filtered input");
+    require(!event(WM_LBUTTONDOWN), "Room-code editor ate a menu button click");
+    event(WM_KEYDOWN, VK_ESCAPE);
+    require(chat::fieldKey() == VK_ESCAPE, "Explicit Escape must still cancel");
+    event(WM_KEYUP, VK_ESCAPE);
     chat::beginField(chat::TextField::port, "29506");
     event(WM_CHAR, '1');
     event(WM_CHAR, 'A');

@@ -23,9 +23,20 @@ import (
 const maxMembers = 10
 
 type member struct {
+	ice          bool
+	ice4         netip.AddrPort
+	ice6, iceLAN uint16
+	iceSeen      time.Time
+	iceWindow    wire.Window
 	key          []byte
 	secret, edge string
 	local, addr  netip.AddrPort
+	auto         bool
+	mapped, v6   netip.AddrPort
+	fallback     bool
+	streams      uint16
+	relay        relayState
+	candidatesAt time.Time
 	last         time.Time
 	rx           wire.Window
 }
@@ -36,22 +47,25 @@ type room struct {
 }
 type server struct {
 	sync.Mutex
-	byCode map[string]*room
-	rooms  map[uint64]*room
-	secret []byte
-	rates  map[string]int
-	last   int64
+	byCode  map[string]*room
+	rooms   map[uint64]*room
+	secret  []byte
+	noRelay bool
+	rates   map[string]int
+	last    int64
 }
 
 func (s *server) sweep(now time.Time) {
 	for id, r := range s.rooms {
 		if now.Sub(r.m[1].last) > 90*time.Second {
+			r.closeStreams()
 			delete(s.byCode, r.code)
 			delete(s.rooms, id)
 			continue
 		}
 		for i := 2; i <= maxMembers; i++ {
 			if m := r.m[i]; m != nil && now.Sub(m.last) > 90*time.Second {
+				m.relay.close()
 				r.m[i] = nil
 			}
 		}
@@ -59,6 +73,10 @@ func (s *server) sweep(now time.Time) {
 }
 func (s *server) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if h.URL.Path == "/v1/relay" {
+		s.serveStream(w, h)
+		return
+	}
 	if h.Method != "POST" {
 		http.Error(w, "POST required", 405)
 		return
@@ -90,8 +108,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 			http.Error(w, "bad request", 400)
 			return
 		}
-		if !req.DirectOnly || req.Private {
-			http.Error(w, "Direct-only service. Update Seamless Coop or use a Steam friends room.", http.StatusConflict)
+		if req.DirectOnly == req.Fallback || req.Private {
+			http.Error(w, "Unsupported room transport. Update Seamless Coop.", http.StatusConflict)
 			return
 		}
 		var r *room
@@ -117,16 +135,13 @@ func (s *server) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 				return
 			}
 		}
-		m := &member{secret: wire.Key(), edge: wire.Key(), local: wire.PrivateCandidate(req.Local), last: now}
+		m := &member{fallback: req.Fallback && !s.noRelay, secret: wire.Key(), edge: wire.Key(), local: wire.PrivateCandidate(req.Local), last: now}
 		m.key = wire.Bytes(m.secret)
 		r.m[slot] = m
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(wire.Cred{Room: r.id, Slot: byte(slot), Key: m.secret, Code: r.code})
+		json.NewEncoder(w).Encode(wire.Cred{ICE: true, Fallback: m.fallback, Room: r.id, Slot: byte(slot), Key: m.secret, Code: r.code})
 	case "/v1/peers", "/v1/leave":
-		var a struct {
-			Room uint64
-			Slot byte
-		}
+		var a wire.Poll
 		if json.NewDecoder(bytes.NewReader(body)).Decode(&a) != nil || a.Slot < 1 || a.Slot > maxMembers {
 			http.Error(w, "bad request", 400)
 			return
@@ -140,18 +155,26 @@ func (s *server) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 		if h.URL.Path == "/v1/leave" {
 			if a.Slot == 1 {
 				delete(s.rooms, r.id)
+				r.closeStreams()
 				delete(s.byCode, r.code)
 			} else {
+				m.relay.close()
 				r.m[a.Slot] = nil
 			}
 			w.WriteHeader(204)
 			return
 		}
 		m.last = now
+		m.auto = a.Auto
+		m.ice, m.ice6, m.iceLAN = a.ICE, a.ICE6, a.ICELAN
+		m.mapped = gatewayCandidate(a.Mapped, m.addr.Addr())
+		m.v6 = wire.IPv6Candidate(a.IPv6)
+		m.candidatesAt = now
 		v := wire.View{}
+		m.streams = a.Streams
 		for i := 1; i <= maxMembers; i++ {
 			n := r.m[i]
-			if n == nil || byte(i) == a.Slot || (i != 1 && a.Slot != 1) || !n.addr.IsValid() || !m.addr.IsValid() {
+			if n == nil || byte(i) == a.Slot || (i != 1 && a.Slot != 1) {
 				continue
 			}
 			k := n.edge
@@ -159,9 +182,42 @@ func (s *server) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 				k = m.edge
 			}
 			p := wire.Peer{Slot: byte(i), Key: k}
-			p.Public = n.addr.String()
-			if m.addr.Addr() == n.addr.Addr() && m.local.IsValid() && n.local.IsValid() && netip.PrefixFrom(m.local.Addr(), 24).Contains(n.local.Addr()) {
+			// Only new, mutually opted-in peers can negotiate a path without
+			// IPv4 UDP registration. Never invent an endpoint from an HTTP port.
+			p.Fallback = m.fallback && n.fallback
+			registered := m.addr.IsValid() && n.addr.IsValid()
+			if !registered && !p.Fallback {
+				continue
+			}
+			if n.addr.IsValid() {
+				p.Public = n.addr.String()
+			}
+			if p.Fallback {
+				p.Stream = !registered || m.streams&(1<<i) != 0 || n.streams&(1<<a.Slot) != 0
+			}
+			if m.auto && n.auto && now.Sub(n.candidatesAt) < 6*time.Second {
+				p.Auto = true
+				if m.ice && n.ice {
+					if m.ice4.IsValid() && n.ice4.IsValid() && now.Sub(m.iceSeen) < 24*time.Second && now.Sub(n.iceSeen) < 24*time.Second {
+						p.ICE4 = n.ice4.String()
+					}
+					if m.v6.IsValid() && n.v6.IsValid() && m.ice6 >= 1024 && n.ice6 >= 1024 {
+						p.ICE6 = n.ice6
+					}
+				}
+				if m.v6.IsValid() && n.v6.IsValid() {
+					p.IPv6 = n.v6.String()
+				}
+				if registered && shareGateway(m, n) {
+					p.Mapped = n.mapped.String()
+				}
+			}
+			if registered && m.addr.Addr() == n.addr.Addr() && m.local.IsValid() && n.local.IsValid() && netip.PrefixFrom(m.local.Addr(), 24).Contains(n.local.Addr()) {
 				p.LAN = n.local.String()
+				// Same trust boundary as native LAN. Never use a client-supplied public address.
+				if p.Auto && m.ice && n.ice && m.iceLAN >= 1024 && n.iceLAN >= 1024 {
+					p.ICELAN = n.iceLAN
+				}
 			}
 			v.Peers = append(v.Peers, p)
 		}
@@ -171,10 +227,36 @@ func (s *server) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 		http.NotFound(w, h)
 	}
 }
+
+// A public lease may only replace the port on the registered address.
+func gatewayCandidate(s string, observed netip.Addr) netip.AddrPort {
+	a, err := netip.ParseAddrPort(s)
+	if err != nil || !a.Addr().Is4() || a.Port() < 1024 || !a.Addr().IsGlobalUnicast() ||
+		(!wire.InsideNAT(a.Addr()) && a.Addr() != observed) {
+		return netip.AddrPort{}
+	}
+	return a
+}
+
+func shareGateway(me, peer *member) bool {
+	a := peer.mapped.Addr()
+	if !a.IsValid() || a == me.mapped.Addr() {
+		return false
+	}
+	if !wire.InsideNAT(a) {
+		return a == peer.addr.Addr() && peer.mapped != peer.addr
+	}
+	// An overlapping private prefix alone is not evidence of a shared network.
+	return me.addr.Addr() == peer.addr.Addr()
+}
+
 func (s *server) packet(b []byte, addr netip.AddrPort) ([]byte, netip.AddrPort) {
 	s.Lock()
 	defer s.Unlock()
-	if !wire.Valid(b) || b[4] != wire.Register {
+	if wire.IsRelay(b) {
+		return s.forward(b, addr, nil)
+	}
+	if !wire.Valid(b) || (b[4] != wire.Register && b[4] != wire.ICERegister) {
 		return nil, addr
 	}
 	r := s.rooms[wire.Number(b[8:])]
@@ -183,7 +265,14 @@ func (s *server) packet(b []byte, addr netip.AddrPort) ([]byte, netip.AddrPort) 
 		return nil, addr
 	}
 	m := r.m[src]
-	if m == nil || !wire.Verify(m.key, b) || !m.rx.Accept(wire.Number(b[16:])) {
+	if m == nil || !wire.Verify(m.key, b) {
+		return nil, addr
+	}
+	window := &m.rx
+	if b[4] == wire.ICERegister {
+		window = &m.iceWindow
+	}
+	if !window.Accept(wire.Number(b[16:])) {
 		return nil, addr
 	}
 	payload := b[wire.Header : len(b)-16]
@@ -194,7 +283,11 @@ func (s *server) packet(b []byte, addr netip.AddrPort) ([]byte, netip.AddrPort) 
 	cookie := wire.Tag(s.secret, append(append([]byte(addr.String()), m.key...), byte(now.Unix()/15)))
 	prev := wire.Tag(s.secret, append(append([]byte(addr.String()), m.key...), byte(now.Unix()/15-1)))
 	if hmac.Equal(payload, cookie) || hmac.Equal(payload, prev) {
-		m.addr = addr
+		if b[4] == wire.ICERegister {
+			m.ice4, m.iceSeen = addr, now
+		} else {
+			m.addr = addr
+		}
 		m.last = now
 		return nil, addr
 	}
@@ -205,12 +298,13 @@ func main() {
 	addr := flag.String("listen", ":3479", "TCP TLS and UDP")
 	cert := flag.String("cert", "", "TLS certificate")
 	key := flag.String("key", "", "TLS private key")
+	directOnly := flag.Bool("direct-only", false, "disable automatic room relay")
 	flag.Parse()
 	u, e := net.ListenUDP("udp4", mustAddr(*addr))
 	if e != nil {
 		log.Fatal(e)
 	}
-	s := &server{byCode: map[string]*room{}, rooms: map[uint64]*room{}, secret: wire.Random(32)}
+	s := &server{noRelay: *directOnly, byCode: map[string]*room{}, rooms: map[uint64]*room{}, secret: wire.Random(32)}
 	go func() {
 		var b [wire.Max + 1]byte
 		for {

@@ -7,6 +7,7 @@
 | 主题 | 文档 |
 | --- | --- |
 | 平台发行说明与 Windows 安装器 | [项目 README](../README.md) · [English](i18n/README.en.md) |
+| AI 助手自动安装规范与命令行步骤 | [Agent 安装指南](AGENT_INSTALL.md) |
 | 15 个功能开关、WAN 优化与代码接缝边界 | [平台扩展与开关说明](../netfix/README.md) |
 | 上游基线、内置三方库来源与版本 | [PROVENANCE](../PROVENANCE.md) |
 

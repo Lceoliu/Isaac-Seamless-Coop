@@ -32,6 +32,7 @@ struct WorldPublication {
 struct NetworkSample {
     const char* name;
     double milliseconds;
+    std::uint32_t tick = 0;
 };
 struct WorldObservation {
     std::atomic<std::size_t> cached{0}, flightBytes{0}, flightStates{0}, worldBytes{0};
@@ -44,6 +45,7 @@ struct ConnectionPipe {
     enum State { connecting, connected, closed, failed };
     std::shared_ptr<DatagramHost> datagrams;
     std::optional<ENetAddress> address;
+    std::uint8_t roomEndpoint = 0;   // Room transport ID; not a platform identity.
     std::uint64_t remoteAccount = 0; // Authenticated by the platform transport.
     BuildIdentity build;             // Immutable after publication to the network worker.
     SpscQueue<OutgoingPacket, 128> outgoing;
@@ -55,6 +57,7 @@ struct ConnectionPipe {
     std::atomic<WorldGeneration> generation{};
     std::atomic<std::uint64_t> coalescedInputs{0};
     std::atomic<int> minimumLatency{-1};
+    std::atomic<int> enetRttMs{-1};
     std::atomic<bool> captureRequested{true};
     std::atomic<std::size_t> detailBudget{0};
     WorldObservation world;

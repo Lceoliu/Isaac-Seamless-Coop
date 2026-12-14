@@ -129,6 +129,20 @@ struct DatagramConnection {
     WorldShards shards;
     WorldRedundancy redundancy;
     Clock::time_point qualityAt{};
+    Clock::time_point lastService{}, lastWorldPacket{};
+    std::uint32_t lastWorldTick = 0;
+    void transmitted(std::uint32_t tick) {
+        world.transmitted(tick);
+        if (lastWorldPacket != Clock::time_point{} && tick == lastWorldTick)
+            return;
+        const auto now = Clock::now();
+        if (lastWorldPacket != Clock::time_point{} && tick > lastWorldTick)
+            pipe->samples.push(
+                {"world.enqueue_gap",
+                 std::chrono::duration<double, std::milli>(now - lastWorldPacket).count(), tick});
+        lastWorldTick = tick;
+        lastWorldPacket = now;
+    }
     std::deque<std::vector<std::uint8_t>> outgoingShards;
     WorldEmission emission;
     std::size_t outgoingShardBytes = 0;
@@ -264,6 +278,7 @@ struct DatagramConnection {
         generation = requested;
         pipe->incoming.invalidate();
         world.resetSender();
+        lastWorldPacket = {};
         redundancy = {};
         world.epoch(generation.epoch);
         publication.reset();
@@ -284,7 +299,9 @@ struct DatagramConnection {
     }
     void receive(std::span<const std::uint8_t> packet, enet_uint8 channel, StateCompression& codec,
                  StateCompression& worldCodec) {
-        world.observeLatency(peer->lastReceiveTime ? static_cast<int>(peer->roundTripTime) : -1);
+        const int rtt = peer->lastReceiveTime ? static_cast<int>(peer->roundTripTime) : -1;
+        world.observeLatency(rtt);
+        pipe->enetRttMs.store(rtt, std::memory_order_relaxed);
         if (rejected)
             return;
         // netfix-seam:begin S05 netfix channels consume their datagrams, before the preflight
@@ -479,6 +496,15 @@ struct DatagramConnection {
                (peer->address.family == ENET_ADDRESS_IPV6 ? ipv6Header : ipv4Header);
     }
     bool service(StateCompression& codec, StateCompression& worldCodec) {
+        // Distinguish a stalled networking worker from a delayed frame producer.
+        const auto serviceAt = Clock::now();
+        if (lastService != Clock::time_point{} &&
+            serviceAt - lastService >= std::chrono::milliseconds(80))
+            pipe->samples.push(
+                {"worker.service_gap",
+                 std::chrono::duration<double, std::milli>(serviceAt - lastService).count(),
+                 lastWorldTick});
+        lastService = serviceAt;
         if (pipe->closing.load() && !closingAt)
             closingAt = Clock::now();
         if (!compatible) {
@@ -724,7 +750,7 @@ struct DatagramConnection {
                         fragments * (datagramCost(0) + sizeof(ENetProtocolSendFragment));
                     world.accountWire(world.trace.tick, wire, true);
                     send(state->bytes, recovery ? recoveryChannel : worldChannel, Envelope::world);
-                    world.transmitted(world.trace.tick);
+                    transmitted(world.trace.tick);
                 } else {
                     outgoingTick = world.trace.tick;
                     outgoingKind = Envelope::world;
@@ -748,7 +774,7 @@ struct DatagramConnection {
             if (!world.permitDatagram(datagramCost(shard.size())))
                 break;
             send(shard, worldChannel, outgoingKind);
-            world.transmitted(outgoingTick);
+            transmitted(outgoingTick);
             outgoingShardBytes -= shard.size();
             emission.sent(shard.size());
             outgoingShards.pop_front();
@@ -919,6 +945,9 @@ void NetworkIo::runDatagrams() {
                             pipe->build = e.listener->build;
                             if (e.host->route && e.host->route->steamIdentity())
                                 pipe->remoteAccount = addressAccount(event.peer->address);
+                            else if (e.host->route)
+                                pipe->roomEndpoint =
+                                    static_cast<std::uint8_t>(addressAccount(event.peer->address));
                             e.connections.emplace(event.peer, std::make_unique<DatagramConnection>(
                                                                   event.peer, pipe, true));
                             e.connections.at(event.peer)->beginCompatibility();

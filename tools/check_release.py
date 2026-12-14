@@ -43,6 +43,7 @@ SHARED_FILES = (
         "licenses/zstd-LICENSE.txt",
         "licenses/ENet-LICENSE.txt",
         "licenses/GameNetworkingSockets-LICENSE.txt",
+        "licenses/roomcode-LICENSE.txt",
     }
 )
 LEGACY_FILES = SHARED_FILES | PAYLOAD_FILES
@@ -205,6 +206,8 @@ def check(archive, tag, *, require_stripped=False, allow_legacy=False):
             if coop:
                 expected |= {"NOTICE-Seamless-Coop.txt", "README-Seamless-Coop.md"}
             directories = {b: root + f"backends/{b}/" for b in backends}
+        if allow_legacy and root + "licenses/roomcode-LICENSE.txt" not in names:
+            expected = expected - {"licenses/roomcode-LICENSE.txt"}
         if allow_legacy and not any(root + name in names for name in STEAM_LOG_TOOLS):
             expected = expected - STEAM_LOG_TOOLS
         if allow_legacy and not any(

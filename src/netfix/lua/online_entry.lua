@@ -34,7 +34,7 @@ local state = {
     scroll = 0,
     modal = nil, -- direct / add_server / remove_server / room_code / code_pad / mods
     modalSel = 1,
-    editing = nil, -- active native text field, never the on-screen code pad
+    editing = nil, -- active native text field, including keyboard input on the pad
     address = "",
     serverName = "",
     errorText = "",
@@ -162,7 +162,7 @@ local function beginText(field, value)
     if n.menu_text_begin then
         n.menu_text_begin(
             value or "",
-            (field == "add_name" or field == "room_code") and "label" or "ip"
+            field == "room_code" and "room_code" or field == "add_name" and "label" or "ip"
         )
     end
 end
@@ -407,9 +407,7 @@ local function editCode(code, pad)
     state.pad = pad
     state.modal, state.modalSel = pad and "code_pad" or "room_code", 1
     state.roomCode, state.errorText = code, ""
-    if not pad then
-        beginText("room_code", code)
-    end
+    beginText("room_code", code)
 end
 
 function M.returnToCode(code, edit)
@@ -534,8 +532,7 @@ local function joinCode(ui)
     end
 end
 
--- Use the same menu actions as the lobby. Opening a native text field here
--- would consume the directional inputs needed to navigate the letter grid.
+-- The room-code editor captures keyboard text while controller actions navigate the grid.
 local function codePad(ui, assets, origin, text, hit, key, clicked, moved)
     assets.panel(origin, true)
     centeredText(assets, text, tr("输入房间码", "Room Code"), 238, 53, 16, INK, 158)
@@ -583,16 +580,17 @@ local function codePad(ui, assets, origin, text, hit, key, clicked, moved)
             sel = i
         end
         local label = button and actions[i - count] or CODE_KEYS:sub(i, i)
+        local alias = label == "I" and "I/1" or label == "O" and "O/0"
         local color = i == join and #state.roomCode < CODE_LENGTH and INK_DIM or INK
         centeredText(
             assets,
             text,
-            label,
+            alias or label,
             x,
             y,
-            12,
+            alias and 10 or 12,
             sel == i and INK_GOOD or color,
-            button and 42 or 12
+            button and 42 or alias and 18 or 12
         )
         if sel == i then
             assets.pointer(origin, x - (button and 23 or 9), y + 5)
@@ -610,6 +608,9 @@ local function codePad(ui, assets, origin, text, hit, key, clicked, moved)
                         sel = join
                     end
                 end
+                if not button or i == erase then
+                    beginText("room_code", state.roomCode)
+                end
                 state.modalSel = sel
                 return
             end
@@ -618,10 +619,22 @@ local function codePad(ui, assets, origin, text, hit, key, clicked, moved)
     state.modalSel = sel
     if state.errorText ~= "" then
         centeredText(assets, text, state.errorText, 238, 204, 10, INK_ERR, 154)
+    else
+        centeredText(assets, text, tr("Ctrl+V 粘贴", "Ctrl+V to paste"), 238, 204, 10, INK, 154)
     end
 end
 
 local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, typed, endpoint)
+    if state.editing == "room_code" and typed ~= nil then
+        local code = typed:upper():gsub("[%s%-]", ""):gsub("1", "I"):gsub("0", "O")
+        if code ~= state.roomCode then
+            if state.modal == "code_pad" then
+                editCode(code, false)
+            else
+                state.roomCode, state.errorText = code, ""
+            end
+        end
+    end
     if state.modal == "code_pad" then
         codePad(ui, assets, origin, text, hit, key, clicked, moved)
         return true
@@ -656,13 +669,6 @@ local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, t
         return true
     end
     if state.modal == "room_code" then
-        if state.editing and typed ~= nil then
-            local code = typed:upper():gsub("[%s%-]", "")
-            if code ~= state.roomCode then
-                state.errorText = ""
-            end
-            state.roomCode = code
-        end
         local function join()
             joinCode(ui)
         end
@@ -689,7 +695,7 @@ local function renderModal(ui, assets, origin, text, hit, key, clicked, moved, t
         if state.errorText ~= "" then
             centeredText(assets, text, state.errorText, 240, 131, 10, INK_ERR, 175)
         end
-        drawFormItems(items, assets, origin, text, hit, key, clicked, moved)
+        drawFormItems(items, assets, origin, text, hit, key, clicked, moved and not state.editing)
         return true
     end
     if state.editing == "direct" and typed ~= nil then
@@ -1168,7 +1174,7 @@ local function renderPage(
         centeredText(
             assets,
             text,
-            tr("仅直连・与受邀玩家共享 IP", "Direct only・Shares your IP"),
+            tr("优先直连・自动中继", "Direct first・Auto relay"),
             238,
             178,
             10,
@@ -1178,7 +1184,7 @@ local function renderPage(
         centeredText(
             assets,
             text,
-            tr("连不上？请改用 Steam 好友房", "No connection? Use Steam Friends"),
+            tr("与受邀玩家共享 IP", "Shares IP with invited players"),
             238,
             200,
             10,

@@ -23,23 +23,54 @@ const (
 	Data
 	Nominate
 	Confirm
+	RelayCheck
+	RelayAck
+	RelayData
+	// Direct-only upgrade handshake. Older peers ignore these kinds.
+	PathOffer
+	PathReady
+	ICERegister
 )
 
 type Cred struct {
+	ICE       bool `json:"ICE,omitempty"`
 	Room      uint64
 	Slot      byte
 	Key, Code string
+	Fallback  bool
 }
 type Request struct {
 	Code       string
 	DirectOnly bool
+	Fallback   bool
 	Private    bool
 	Local      string
 }
+
+// Poll adds optional candidates to the existing authenticated peer refresh.
+// Older clients use only Room and Slot.
+type Poll struct {
+	ICELAN       uint16 `json:"ICELAN,omitempty"`
+	ICE          bool   `json:"ICE,omitempty"`
+	ICE6         uint16 `json:"ICE6,omitempty"`
+	Room         uint64
+	Slot         byte
+	Auto         bool
+	Mapped, IPv6 string
+	Streams      uint16
+}
 type Peer struct {
+	ICELAN      uint16 `json:"ICELAN,omitempty"`
+	ICE4        string `json:"ICE4,omitempty"`
+	ICE6        uint16 `json:"ICE6,omitempty"`
 	Slot        byte
 	Key         string
 	Public, LAN string
+	Auto        bool   `json:"Auto,omitempty"`
+	Mapped      string `json:"Mapped,omitempty"`
+	Fallback    bool
+	Stream      bool
+	IPv6        string `json:"IPv6,omitempty"`
 }
 type View struct{ Peers []Peer }
 
@@ -107,6 +138,18 @@ func (w *Window) Accept(seq uint64) bool {
 func PrivateCandidate(s string) netip.AddrPort {
 	a, e := netip.ParseAddrPort(s)
 	if e != nil || !a.Addr().Is4() || !a.Addr().IsPrivate() || a.Port() < 1024 {
+		return netip.AddrPort{}
+	}
+	return a
+}
+
+var shared = netip.MustParsePrefix("100.64.0.0/10")
+var globalV6 = netip.MustParsePrefix("2000::/3")
+
+func InsideNAT(a netip.Addr) bool { return a.Is4() && (a.IsPrivate() || shared.Contains(a)) }
+func IPv6Candidate(s string) netip.AddrPort {
+	a, err := netip.ParseAddrPort(s)
+	if err != nil || a.Port() < 1024 || a.Addr().Zone() != "" || !globalV6.Contains(a.Addr()) {
 		return netip.AddrPort{}
 	}
 	return a

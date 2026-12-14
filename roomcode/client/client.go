@@ -1,4 +1,4 @@
-// Package client is the ENet datagram carrier. There is exactly one UDP socket per endpoint.
+// Package client is the ENet datagram carrier. One game socket per address family.
 package client
 
 import (
@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/netip"
 	"seamlesscoop/roomcode/wire"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -33,25 +34,45 @@ type incoming struct {
 	b    []byte
 }
 type edge struct {
-	key              string
-	c                cipher.AEAD
-	rx               wire.Window
-	pub, lan, active netip.AddrPort
-	last             time.Time
-	direct           uint64
-	history          []int64
-	blocked          bool
-	verified         netip.AddrPort
-	checked          time.Time
-	pending          map[uint64]sent
+	ice                          *iceLink
+	iceRetry                     time.Time
+	relay                        relayPath
+	mode                         string
+	key                          string
+	c                            cipher.AEAD
+	rx                           wire.Window
+	pub, lan, active             netip.AddrPort
+	mapped, v6, learned          netip.AddrPort
+	learnedAt, started           time.Time
+	auto                         bool
+	last                         time.Time
+	direct                       uint64
+	paths                        map[netip.AddrPort]*pathRTT
+	nextCheck, switched, offerAt time.Time
+	offer                        netip.AddrPort
+	offerSeq, lastNomination     uint64
+	committing                   bool
+	blocked                      bool
+
+	nominated   netip.AddrPort
+	nominatedAt time.Time
+	pending     map[uint64]sent
 }
 type sent struct {
 	at   time.Time
 	addr netip.AddrPort
 }
 type Client struct {
+	ice    icePool
+	iceErr string
 	sync.Mutex
 	u                 *net.UDPConn
+	u6                *net.UDPConn
+	mapped            netip.AddrPort
+	mapping           string
+	stream            *wire.Stream
+	stopStream        context.CancelFunc
+	retryStream       time.Time
 	srv               netip.AddrPort
 	http              *http.Client
 	ctx               context.Context
@@ -111,37 +132,100 @@ func (c *Client) post(ctx context.Context, path string, v, out any, k string) er
 		return fmt.Errorf("room service %d: %s", r.StatusCode, strings.TrimSpace(string(v)))
 	}
 	if out != nil {
-		return json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(out)
+		return json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(out)
 	}
 	return nil
 }
+
+// Ask the OS for the source address it routes to the rendezvous service.
+// The lookup socket never sends a datagram. Advertise the game socket's port.
+func (c *Client) localEndpoint() (netip.AddrPort, error) {
+	route, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(c.srv))
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	defer route.Close()
+	ip := route.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
+	return netip.AddrPortFrom(ip, c.u.LocalAddr().(*net.UDPAddr).AddrPort().Port()), nil
+}
+
 func (c *Client) control(code string) {
 	defer c.wg.Done()
+	endpoint, err := c.localEndpoint()
+	if err != nil {
+		c.Lock()
+		c.reason, c.state = err.Error(), -1
+		c.Unlock()
+		return
+	}
 	var local string
-	addrs, _ := net.InterfaceAddrs()
-	for _, v := range addrs {
-		if a, _, e := net.ParseCIDR(v.String()); e == nil && a.To4() != nil && a.IsPrivate() {
-			local = net.JoinHostPort(a.String(), fmt.Sprint(c.u.LocalAddr().(*net.UDPAddr).Port))
-			break
-		}
+	if endpoint.Addr().IsPrivate() {
+		local = endpoint.String()
 	}
 	var cred wire.Cred
-	if e := c.post(c.ctx, "open", wire.Request{Code: code, DirectOnly: true, Local: local}, &cred, ""); e != nil {
+	req := wire.Request{Code: code, Fallback: true, Local: local}
+	e := c.post(c.ctx, "open", req, &cred, "")
+	if e != nil && strings.Contains(e.Error(), "409: Direct-only service") {
+		// Older room services cannot negotiate relay. Retry once with
+		// the original direct-only contract, never with a legacy relay mode.
+		req.Fallback, req.DirectOnly = false, true
+		e = c.post(c.ctx, "open", req, &cred, "")
+	}
+	if e != nil {
 		c.Lock()
 		c.reason = e.Error()
 		c.state = -1
 		c.Unlock()
 		return
 	}
+	v6 := localV6(endpoint)
+	if v6 != nil {
+		c.wg.Add(1)
+		go c.readSocket(v6)
+	}
 	c.Lock()
+	if c.ctx.Err() != nil {
+		if v6 != nil {
+			v6.Close()
+		}
+		c.Unlock()
+		return
+	}
+	c.u6 = v6
 	c.cred = cred
 	c.auth = wire.Bytes(cred.Key)
 	c.register(make([]byte, 16))
+	if cred.ICE {
+		c.openICE(endpoint.Addr())
+		if c.ice.v4 != nil {
+			c.ice.v4.register(make([]byte, 16))
+		}
+	}
 	c.Unlock()
 	joinDeadline := time.Now().Add(12 * time.Second)
+	poll := wire.Poll{Room: cred.Room, Slot: cred.Slot, Auto: true, ICE: c.ice.mux != nil, ICE6: c.ice.v6}
+	if c.ice.v4 != nil && endpoint.Addr().IsPrivate() {
+		poll.ICELAN = c.ice.v4.LocalAddr().(*net.UDPAddr).AddrPort().Port()
+	}
+	if v6 != nil {
+		poll.IPv6 = v6.LocalAddr().String()
+	}
+	var mappingStarted bool
 	for {
+		c.Lock()
+		poll.Streams = 0
+		for id, n := range c.peers {
+			if n.relay.wantStream {
+				poll.Streams |= 1 << id
+			}
+		}
+		poll.Mapped = ""
+		if c.mapped.IsValid() {
+			poll.Mapped = c.mapped.String()
+		}
+		c.Unlock()
 		var v wire.View
-		e := c.post(c.ctx, "peers", credRef(cred), &v, cred.Key)
+		e := c.post(c.ctx, "peers", poll, &v, cred.Key)
 		c.Lock()
 		if e == nil {
 			seen := map[byte]bool{}
@@ -149,14 +233,33 @@ func (c *Client) control(code string) {
 				seen[p.Slot] = true
 				n := c.peers[p.Slot]
 				if n == nil || n.key != p.Key {
-					n = &edge{key: p.Key, c: wire.Cipher(wire.Bytes(p.Key)), pending: map[uint64]sent{}}
+					if n != nil {
+						n.stopICE()
+					}
+					n = &edge{started: time.Now(), key: p.Key, c: wire.Cipher(wire.Bytes(p.Key)), pending: map[uint64]sent{}}
 					c.peers[p.Slot] = n
 				}
 				n.pub, _ = netip.ParseAddrPort(p.Public)
 				n.lan, _ = netip.ParseAddrPort(p.LAN)
+				n.mapped, _ = netip.ParseAddrPort(p.Mapped)
+				n.v6 = wire.IPv6Candidate(p.IPv6)
+				n.auto = p.Auto
+				c.syncICE(n, p)
+				allowed := cred.Fallback && p.Fallback
+				if n.relay.allowed != allowed || n.relay.stream != p.Stream {
+					n.relay.allowed = allowed
+					n.relay.stream = p.Stream
+					n.relay.ack = time.Time{}
+					n.relay.began = time.Time{}
+				}
+				if n.auto && !mappingStarted && !n.active.IsValid() && time.Since(n.started) >= time.Second && wire.InsideNAT(endpoint.Addr()) {
+					mappingStarted = true
+					go c.mapGateway(endpoint)
+				}
 			}
 			for i := range c.peers {
 				if !seen[i] {
+					c.peers[i].stopICE()
 					delete(c.peers, i)
 				}
 			}
@@ -166,6 +269,9 @@ func (c *Client) control(code string) {
 		}
 		if cred.Slot != 1 && c.state == 0 && time.Now().After(joinDeadline) {
 			c.state, c.reason = -1, "UDP direct connection failed; use a Steam friends room"
+			if n := c.peers[1]; n != nil && n.relay.allowed {
+				c.reason = "Direct and relay connections failed"
+			}
 			c.Unlock()
 			return
 		}
@@ -184,7 +290,14 @@ func credRef(k wire.Cred) any {
 	}{k.Room, k.Slot}
 }
 func (c *Client) write(b []byte, a netip.AddrPort) bool {
-	n, e := c.u.WriteToUDPAddrPort(b, a)
+	u := c.u
+	if a.Addr().Is6() {
+		u = c.u6
+		if u == nil {
+			return false
+		}
+	}
+	n, e := u.WriteToUDPAddrPort(b, a)
 	return e == nil && n == len(b)
 }
 func (c *Client) header(kind, to byte) []byte {
@@ -201,8 +314,133 @@ func (c *Client) emit(n *edge, kind, id byte, data []byte, dest netip.AddrPort) 
 	if n.blocked {
 		return true
 	} // controlled direct-path loss
+	if dest == icePath {
+		if n.ice == nil || n.ice.conn == nil {
+			return false
+		}
+		b := wire.Seal(n.c, c.header(kind, id), data)
+		count, err := n.ice.conn.Write(b)
+		if err != nil {
+			c.iceErr = "write: " + err.Error()
+		}
+		return err == nil && count == len(b)
+	}
 	return c.write(wire.Seal(n.c, c.header(kind, id), data), dest)
 }
+
+// A triggered check uses the same socket and authentication as the
+// periodic probes. Keep the reflected endpoint separate from /peers.
+func (c *Client) probe(n *edge, id byte, a netip.AddrPort, now time.Time) {
+	var stamp [8]byte
+	token := c.seq + 1
+	binary.BigEndian.PutUint64(stamp[:], token)
+	if c.emit(n, wire.Probe, id, stamp[:], a) {
+		n.pending[token] = sent{now, a}
+	}
+}
+func (c *Client) learn(n *edge, id byte, a netip.AddrPort) {
+	if a == icePath || n.active.IsValid() || a == n.learned || a == n.pub || a == n.lan || a == n.mapped || a == n.v6 {
+		return
+	}
+	n.learned, n.learnedAt = a, time.Now()
+	c.probe(n, id, a, n.learnedAt)
+}
+
+// Each address has independent RTT samples. The active path keeps the public
+// statistics window; alternatives only need three consecutive observations.
+type pathRTT struct {
+	last    time.Time
+	samples []int64
+}
+
+func (n *edge) record(a netip.AddrPort, now time.Time, us int64) {
+	if n.paths == nil {
+		n.paths = make(map[netip.AddrPort]*pathRTT)
+	}
+	p := n.paths[a]
+	if p == nil || now.Sub(p.last) > 1500*time.Millisecond {
+		p = &pathRTT{}
+		n.paths[a] = p
+	}
+	p.last = now
+	limit := 3
+	if n.active == a {
+		limit = 120
+	}
+	if len(p.samples) == limit {
+		copy(p.samples, p.samples[1:])
+		p.samples = p.samples[:limit-1]
+	}
+	p.samples = append(p.samples, us)
+}
+
+func (n *edge) fresh(a netip.AddrPort, now time.Time) bool {
+	p := n.paths[a]
+	return p != nil && now.Sub(p.last) < time.Second
+}
+
+// Compare with the recent active median, not a single delayed frame.
+// Do not trade a stable path for a marginal or transient improvement.
+func (n *edge) better(a netip.AddrPort, now time.Time) bool {
+	if a == n.active || !n.fresh(n.active, now) || !n.fresh(a, now) || now.Sub(n.switched) < 3*time.Second {
+		return false
+	}
+	base, alt := n.paths[n.active].samples, n.paths[a].samples
+	if len(base) < 4 || len(alt) < 3 {
+		return false
+	}
+	m := pct(base[max(0, len(base)-8):], 50)
+	return slices.Max(alt) < m-max(int64(10000), m/5)
+}
+
+func (n *edge) expire(now time.Time) {
+	if n.active.IsValid() && now.Sub(n.last) > 1500*time.Millisecond {
+		n.active = netip.AddrPort{}
+		n.nominated = netip.AddrPort{}
+		n.nominatedAt = time.Time{}
+		n.offer = netip.AddrPort{}
+		n.committing = false
+		clear(n.paths)
+		clear(n.pending)
+	}
+	for a, p := range n.paths {
+		if now.Sub(p.last) > 1500*time.Millisecond {
+			delete(n.paths, a)
+		}
+	}
+}
+
+func (c *Client) pong(n *edge, id byte, a netip.AddrPort, probe sent) {
+	now := time.Now()
+	n.record(a, now, now.Sub(probe.at).Microseconds())
+	if a == n.active {
+		n.last = now
+		if n.committing {
+			c.emit(n, wire.Nominate, id, nil, a)
+		}
+		return
+	}
+	if c.cred.Slot != 1 {
+		return
+	}
+	if !n.active.IsValid() {
+		if n.nominated == a || now.Sub(n.nominatedAt) >= 750*time.Millisecond {
+			if n.nominated != a {
+				n.nominated, n.nominatedAt = a, now
+			}
+			c.emit(n, wire.Nominate, id, nil, a)
+		}
+		return
+	}
+	// Offer only after both paths have samples. A legacy peer ignores this
+	// optional direct-only message; no game traffic changes until PathReady.
+	if n.committing || now.Sub(n.offerAt) < time.Second || !n.better(a, now) {
+		return
+	}
+	n.offer, n.offerAt, n.offerSeq = a, now, c.seq+1
+	c.emit(n, wire.PathOffer, id, nil, a)
+}
+
 func (c *Client) tick() {
 	defer c.wg.Done()
 	t := time.NewTicker(250 * time.Millisecond)
@@ -217,53 +455,66 @@ func (c *Client) tick() {
 			if c.auth != nil {
 				if now.Sub(reg) > 8*time.Second {
 					c.register(make([]byte, 16))
+					if c.ice.v4 != nil {
+						c.ice.v4.register(make([]byte, 16))
+					}
 					reg = now
 				}
+				needStream := false
 				for id, n := range c.peers {
-					if n.active.IsValid() && now.Sub(n.last) > 1500*time.Millisecond {
-						n.active = netip.AddrPort{}
-					}
+					n.expire(now)
 					for k, p := range n.pending {
 						if now.Sub(p.at) > 3*time.Second {
 							delete(n.pending, k)
 						}
 					}
-					targets := []netip.AddrPort{}
-					if !n.blocked {
-						if n.active.IsValid() {
-							targets = append(targets, n.active)
-						} else {
-							if n.pub.IsValid() {
-								targets = append(targets, n.pub)
-							}
-							if n.lan.IsValid() && n.lan != n.pub {
-								targets = append(targets, n.lan)
-							}
+					if c.probeRelay(n, id, now) {
+						needStream = true
+					}
+					if n.blocked {
+						continue
+					}
+					if n.active.IsValid() {
+						c.probe(n, id, n.active, now)
+						if now.Before(n.nextCheck) {
+							continue
+						}
+						n.nextCheck = now.Add(750 * time.Millisecond)
+					}
+					if now.Sub(n.learnedAt) > 4*time.Second {
+						n.learned = netip.AddrPort{}
+					}
+					if n.ice != nil && n.ice.conn != nil && n.active != icePath {
+						c.probe(n, id, icePath, now)
+					}
+					candidates := [...]netip.AddrPort{n.lan, n.mapped, n.v6, n.learned, n.pub}
+					for i, a := range candidates {
+						if a.IsValid() && a != n.active && !slices.Contains(candidates[:i], a) {
+							c.probe(n, id, a, now)
 						}
 					}
-					for _, a := range targets {
-						var stamp [8]byte
-						token := c.seq + 1
-						binary.BigEndian.PutUint64(stamp[:], token)
-						n.pending[token] = sent{now, a}
-						c.emit(n, wire.Probe, id, stamp[:], a)
-					}
 				}
+				c.manageStream(needStream, now)
 			}
 			c.Unlock()
 		}
 	}
 }
-func (c *Client) read() {
+func (c *Client) read() { c.readSocket(c.u) }
+func (c *Client) readSocket(u *net.UDPConn) {
 	defer c.wg.Done()
 	var buf [wire.Max + 1]byte
 	for {
-		l, addr, e := c.u.ReadFromUDPAddrPort(buf[:])
+		l, addr, e := u.ReadFromUDPAddrPort(buf[:])
 		if e != nil {
-			return
+			if errors.Is(e, net.ErrClosed) || c.ctx.Err() != nil {
+				return
+			}
+			// Unreachable candidates can produce per-datagram ICMP errors.
+			continue
 		}
 		b := buf[:l]
-		if !wire.Valid(b) {
+		if !wire.Valid(b) || addr.Addr().Is4In6() {
 			continue
 		}
 		c.Lock()
@@ -276,6 +527,10 @@ func (c *Client) onPacket(b []byte, a netip.AddrPort) {
 		return
 	}
 	via := a == c.srv
+	if via && wire.IsRelay(b) {
+		c.receiveRelay(b, false)
+		return
+	}
 	if via && b[4] == wire.Challenge {
 		if wire.Verify(c.auth, b) && len(b) == wire.Header+32 {
 			c.register(b[wire.Header : wire.Header+16])
@@ -284,7 +539,7 @@ func (c *Client) onPacket(b []byte, a netip.AddrPort) {
 	}
 	src := b[5]
 	n := c.peers[src]
-	if via || n == nil || n.blocked || !n.pub.IsValid() {
+	if via || n == nil || n.blocked || (!n.pub.IsValid() && !n.relay.allowed) {
 		return
 	}
 	data, e := wire.Open(n.c, b)
@@ -295,10 +550,7 @@ func (c *Client) onPacket(b []byte, a netip.AddrPort) {
 	case wire.Probe:
 		if len(data) == 8 {
 			c.emit(n, wire.Pong, src, data, a)
-			// A verified check can reveal the peer-reflexive address. Verify the return path before using it.
-			if a != n.pub && a != n.lan && !n.active.IsValid() {
-				n.pub = a
-			}
+			c.learn(n, src, a)
 		}
 	case wire.Pong:
 		if len(data) != 8 {
@@ -306,59 +558,73 @@ func (c *Client) onPacket(b []byte, a netip.AddrPort) {
 		}
 		k := wire.Number(data)
 		p, ok := n.pending[k]
-		if !ok || a != p.addr {
+		if !ok || time.Since(p.at) > 3*time.Second {
+			return
+		}
+		if a != p.addr {
+			c.learn(n, src, a)
 			return
 		}
 		delete(n.pending, k)
-		if n.active == a {
-			n.last = time.Now()
-		} else if !n.active.IsValid() {
-			n.verified = a
-			n.checked = time.Now()
-			if c.cred.Slot == 1 {
-				c.emit(n, wire.Nominate, src, nil, a)
-			}
+		c.pong(n, src, a, p)
+	case wire.PathOffer:
+		if src == 1 && n.active.IsValid() && a != n.active && n.fresh(a, time.Now()) {
+			c.emit(n, wire.PathReady, src, b[16:24], a)
 		}
-		h := append(n.history, time.Since(p.at).Microseconds())
-		if len(h) > 120 {
-			h = h[1:]
+	case wire.PathReady:
+		now := time.Now()
+		if c.cred.Slot == 1 && a == n.offer && len(data) == 8 && wire.Number(data) == n.offerSeq &&
+			now.Sub(n.offerAt) < time.Second && n.better(a, now) {
+			n.activate(a)
+			n.committing = true
+			n.nominated = a
+			c.emit(n, wire.Nominate, src, nil, a)
 		}
-		n.history = h
 	case wire.Nominate:
-		if src == 1 && (n.active == a || (n.verified == a && time.Since(n.checked) < time.Second)) {
-			n.active = a
-			n.last = time.Now()
+		seq := wire.Number(b[16:])
+		if src == 1 && seq > n.lastNomination && (n.active == a || n.fresh(a, time.Now())) {
+			n.lastNomination = seq
+			n.activate(a)
 			if c.state == 0 {
 				c.state = 1
 			}
 			c.emit(n, wire.Confirm, src, nil, a)
 		}
 	case wire.Confirm:
-		if c.cred.Slot == 1 && n.verified == a && time.Since(n.checked) < time.Second {
-			n.active = a
-			n.last = time.Now()
+		if c.cred.Slot == 1 && a == n.nominated && n.fresh(a, time.Now()) {
+			n.activate(a)
+			n.committing = false
 		}
 	case wire.Data:
-		if len(data) == 0 || len(data) > 1200 {
+		if a != n.active || len(data) == 0 || len(data) > 1200 {
 			return
 		}
 		n.direct++
-		select {
-		case c.in <- incoming{src, data}:
-			c.received++
-			if c.notify != nil {
-				c.notify()
-			}
-		default:
-			c.dropped++
+		c.deliver(src, data)
+	}
+}
+func (c *Client) deliver(src byte, data []byte) {
+	select {
+	case c.in <- incoming{src, data}:
+		c.received++
+		if c.notify != nil {
+			c.notify()
 		}
+	default:
+		c.dropped++
 	}
 }
 func (c *Client) Send(id byte, b []byte) bool {
 	c.Lock()
 	defer c.Unlock()
 	n := c.peers[id]
-	return n != nil && len(b) <= 1200 && c.emit(n, wire.Data, id, b, n.active)
+	if n == nil || len(b) == 0 || len(b) > 1200 {
+		return false
+	}
+	if n.active.IsValid() {
+		return c.emit(n, wire.Data, id, b, n.active)
+	}
+	return n.relay.ready(time.Now()) && c.sendRelay(n, id, wire.RelayData, b)
 }
 func (c *Client) Read(out []byte) (byte, int) {
 	select {
@@ -386,7 +652,8 @@ func (c *Client) Block(id byte, block bool) {
 
 type Measure struct {
 	Mode                     string
-	DirectRX                 uint64
+	Mapping                  string
+	DirectRX, RelayRX        uint64
 	DirectP50us, DirectP95us int64
 	DirectN                  int
 }
@@ -399,26 +666,74 @@ func pct(v []int64, p int) int64 {
 	sort.Slice(w, func(i, j int) bool { return w[i] < w[j] })
 	return w[(p*len(w)+99)/100-1]
 }
+
+// Cache the nominated path label. Temporary
+// candidates expire independently of an established, healthy data path.
+func (n *edge) activate(a netip.AddrPort) {
+	n.last = time.Now()
+	if n.active == a {
+		return
+	}
+	n.active = a
+	n.switched = n.last
+	n.offer = netip.AddrPort{}
+	// Start a new epoch. Never report RTT from the old route or its standby checks.
+	for addr := range n.paths {
+		if addr != a {
+			delete(n.paths, addr)
+		}
+	}
+	if p := n.paths[a]; p != nil {
+		p.samples = p.samples[len(p.samples)-1:]
+	}
+	n.relay.wantStream = false
+	n.relay.began = time.Time{}
+	n.relay.ack = time.Time{}
+	n.mode = "direct-public"
+	switch {
+	case n.active == icePath:
+		n.mode = n.ice.mode
+	case n.active == n.lan:
+		n.mode = "direct-lan"
+	case n.active.Addr().Is6():
+		n.mode = "direct-ipv6"
+	case n.active == n.mapped:
+		n.mode = "direct-mapped"
+	case n.active == n.learned:
+		n.mode = "direct-reflexive"
+	}
+}
 func (c *Client) Stats() map[byte]Measure {
 	c.Lock()
 	defer c.Unlock()
 	m := map[byte]Measure{}
 	for i, n := range c.peers {
 		mode := "probing"
+		var samples []int64
 		if n.active.IsValid() {
-			mode = "direct-public"
-			if n.active == n.lan {
-				mode = "direct-lan"
+			mode = n.mode
+			if p := n.paths[n.active]; p != nil {
+				samples = p.samples
 			}
+		} else if n.relay.ready(time.Now()) {
+			mode = n.relay.mode()
 		}
-		m[i] = Measure{mode, n.direct, pct(n.history, 50), pct(n.history, 95), len(n.history)}
+		m[i] = Measure{mode, c.mapping, n.direct, n.relay.received, pct(samples, 50), pct(samples, 95), len(samples)}
 	}
 	return m
 }
 func (c *Client) Close() {
 	c.stop()
 	c.u.Close()
+	c.Lock()
+	if c.u6 != nil {
+		c.u6.Close()
+	}
+	c.Unlock()
 	c.wg.Wait()
+	if c.ice.mux != nil {
+		c.ice.mux.Close()
+	}
 	cred := c.cred
 	if cred.Key != "" {
 		go func() {

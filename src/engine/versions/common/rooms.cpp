@@ -53,12 +53,16 @@
 #include <MinHook.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <cstdlib>
 #include <string_view>
 #include <cstring>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
+#include "diagnostics/performance.h"
 #include <vector>
 #include <bit>
 #include <cmath>
@@ -106,6 +110,10 @@ struct Vector {
 static_assert(sizeof(Vector) == 12);
 Vector& roster() {
     return at<Vector>(game(), layout.game.players);
+}
+// Borrow only for read-only loops without calls into the game that can change the roster.
+std::span<const Address> rosterView(const Vector& v) {
+    return {reinterpret_cast<const Address*>(v.begin), (v.end - v.begin) / sizeof(Address)};
 }
 std::vector<Address> values(const Vector& v) {
     if (!v.begin)
@@ -257,7 +265,7 @@ Address participant(unsigned slot) {
 }
 std::vector<Address> logicalPlayers(bool useControllers = true) {
     std::vector<Address> result;
-    for (auto player : values(roster())) {
+    for (auto player : rosterView(roster())) {
         if (at<unsigned>(player, layout.entity.variant) != 0 ||
             at<Address>(player, layout.entity.parent))
             continue;
@@ -281,7 +289,7 @@ std::vector<Address> logicalPlayers(bool useControllers = true) {
 std::vector<Address> controlledActors(Address head) {
     std::vector<Address> result;
     const int controller = controllerOf(head);
-    for (auto player : values(roster()))
+    for (auto player : rosterView(roster()))
         if (player == head ||
             (controller >= 1 && controller <= static_cast<int>(lan::maxPlayers) &&
              controllerOf(player) == controller) ||
@@ -356,7 +364,7 @@ void __attribute__((fastcall)) leaveRoom(void* player, void*, bool stage) {
 }
 std::vector<Address> occupants(const Room& room) {
     std::vector<Address> result;
-    for (auto player : values(roster())) {
+    for (auto player : rosterView(roster())) {
         auto it = location.find(player);
         if (it != location.end() && it->second == &room)
             result.push_back(player);
@@ -377,13 +385,19 @@ struct Scope {
     std::optional<audio::RoomScope> audioScope;
     bool reconcilePlayers;
     std::vector<Address> originalPlayers;
-    std::map<Address, int> originalControllers;
-    Scope(Room& target, const std::vector<Address>& players, bool reconcile = true)
+    std::vector<int> originalControllers;
+    auto originalActor(Address player) const {
+        return std::find(originalPlayers.begin(), originalPlayers.end(), player);
+    }
+    Scope(Room& target, std::vector<Address> players, bool reconcile = true)
         : room(&target), previousShared(sharedOwner),
           previousRoom(at<Address>(game(), layout.game.room)), previousRoster(roster()),
-          reconcilePlayers(reconcile), originalPlayers(players) {
-        for (auto player : players)
-            originalControllers[player] = controllerOf(player);
+          reconcilePlayers(reconcile), originalPlayers(std::move(players)) {
+        if (reconcile) {
+            originalControllers.reserve(originalPlayers.size());
+            for (auto player : originalPlayers)
+                originalControllers.push_back(controllerOf(player));
+        }
         for (unsigned i = 0; i < previous.size(); ++i)
             previous[i] = readContext(i);
         previousRefresh = at<bool>(game(), layout.game.graphicsRefresh);
@@ -391,7 +405,7 @@ struct Scope {
         // A display callback can scope the same room again. Its temporary
         // roster must not overwrite an outer scope's live allocation.
         storage = scopes.depth() ? &nestedScratch : &room->scratch;
-        assign(*storage, players);
+        assign(*storage, originalPlayers);
         roster() = *storage;
         room->activate();
         binding.emplace(scopes, *room, previousRoster, &roster());
@@ -411,23 +425,26 @@ struct Scope {
         audioScope.reset();
         room->capture();
         *storage = roster();
-        const auto current = values(*storage);
+        const bool changed =
+            reconcilePlayers && !std::ranges::equal(rosterView(*storage), originalPlayers);
         roster() = previousRoster;
         // Native player transformations can change the scoped vector. Reconcile
         // those changes into the full roster instead of writing into a slice of
         // the game's original allocation.
-        if (reconcilePlayers) {
-            if (!engine::player_seats::additional.empty() && current != originalPlayers) {
+        if (changed) {
+            const auto current = values(*storage);
+            if (!engine::player_seats::additional.empty()) {
                 for (auto player : current) {
-                    if (originalControllers.contains(player))
+                    if (originalActor(player) != originalPlayers.cend())
                         continue;
                     for (auto related : {at<Address>(player, layout.entity.parent),
                                          at<Address>(player, layout.player.twin),
                                          at<Address>(player, layout.player.lazarusBackup)}) {
-                        const auto old = originalControllers.find(related);
+                        const auto old = originalActor(related);
                         const bool owned =
-                            old != originalControllers.end()
-                                ? old->second > engine::player_seats::nativeGamepads
+                            old != originalPlayers.cend()
+                                ? originalControllers[old - originalPlayers.cbegin()] >
+                                      engine::player_seats::nativeGamepads
                                 : (std::find(current.begin(), current.end(), related) !=
                                        current.end() &&
                                    controllerOf(related) > engine::player_seats::nativeGamepads);
@@ -440,7 +457,8 @@ struct Scope {
             }
             auto all = actors::reconcile(
                 values(roster()), originalPlayers, current, [&](Address old, Address candidate) {
-                    return originalControllers.at(old) == controllerOf(candidate);
+                    return originalControllers[originalActor(old) - originalPlayers.cbegin()] ==
+                           controllerOf(candidate);
                 });
             for (auto player : originalPlayers)
                 if (std::find(current.begin(), current.end(), player) == current.end()) {
@@ -461,9 +479,10 @@ struct Scope {
                            " controller=" + std::to_string(controllerOf(all[i])) +
                            " parent=" + std::to_string(at<Address>(all[i], layout.entity.parent)) +
                            " twin=" + std::to_string(at<Address>(all[i], layout.player.twin)));
-            if (scopes.depth() == 1)
-                participants = logicalPlayers();
         }
+        // In-place transformations can change ownership without replacing a pointer.
+        if (reconcilePlayers && scopes.depth() == 1)
+            participants = logicalPlayers();
         at<Address>(game(), layout.game.room) = previousRoom;
         for (unsigned i = 0; i < previous.size(); ++i)
             writeContext(i, previous[i]);
@@ -795,15 +814,17 @@ void __attribute__((fastcall)) cameraSmooth(void* camera, void*, bool halfFrame)
         return;
     for (auto& [key, room] : loaded) {
         (void)key;
-        if (room->replicaShell || occupants(*room).empty())
+        if (room->replicaShell)
+            continue;
+        auto players = occupants(*room);
+        if (players.empty())
             continue;
         const auto local = participant(runtime::localViewSlot());
-        const auto players = occupants(*room);
         if (runtime::replica() && std::find(players.begin(), players.end(), local) == players.end())
             continue;
         Scope scope(*room, std::find(players.begin(), players.end(), local) != players.end()
                                ? controlledActors(local)
-                               : players);
+                               : std::move(players));
         const auto target = at<Address>(room->pointer, layout.room.camera);
         originalCameraSmooth(reinterpret_cast<void*>(target), halfFrame);
         // Mirror Manager's one-frame focus override reset for every room.
@@ -821,15 +842,17 @@ void __attribute__((fastcall)) cameraDrag(void* camera, void*) {
     const bool halfFrame = (at<unsigned>(manager, layout.manager.renderFrame) & 1u) != 0;
     for (auto& [key, room] : loaded) {
         (void)key;
-        if (room->replicaShell || occupants(*room).empty())
+        if (room->replicaShell)
+            continue;
+        auto players = occupants(*room);
+        if (players.empty())
             continue;
         const auto local = participant(runtime::localViewSlot());
-        const auto players = occupants(*room);
         if (runtime::replica() && std::find(players.begin(), players.end(), local) == players.end())
             continue;
         Scope scope(*room, std::find(players.begin(), players.end(), local) != players.end()
                                ? controlledActors(local)
-                               : players);
+                               : std::move(players));
         const auto target = at<Address>(room->pointer, layout.room.camera);
         originalCameraDrag(reinterpret_cast<void*>(target));
         if (halfFrame)
@@ -1265,22 +1288,47 @@ std::optional<Key> destination(Room& source, int index, int dimension) {
     Scope scope(source, occupants(source), false);
     return resolve();
 }
-bool remoteCommand(Address player, int index, int dimension, bool teleport) {
-    if (player != participant(runtime::localViewSlot()))
-        return false;
-    const auto from = location.find(player);
+void remoteCommand(Address player, int index, int dimension, bool teleport) {
+    const auto local = participant(runtime::localViewSlot());
+    const auto reject = [&](const char* reason) {
+        logger(std::string("mod_room_command=REJECTED reason=") + reason +
+               " target=" + std::to_string(index) + " dimension=" + std::to_string(dimension));
+    };
+    if (!local)
+        return reject("seat_missing");
+    if (!player)
+        return reject("actor_missing");
+    const auto from = location.find(local);
     if (from == location.end())
-        return false;
+        return reject("source_missing");
+    if (player != local) {
+        // Replica simulation also previews doors for remote seats. A known
+        // remote head never owns this client's request, even at a shared door.
+        if (std::find(participants.begin(), participants.end(), player) != participants.end()) {
+            if (diagnostics::enabled())
+                logger("mod_room_preview=IGNORED remote_slot=" + std::to_string(slotOf(player)) +
+                       " target=" + std::to_string(index));
+            return;
+        }
+        // A twin can trigger a door; send only for a member of our own local roster.
+        const auto actors = controlledActors(local);
+        if (std::find(actors.begin(), actors.end(), player) == actors.end())
+            return reject("other_actor");
+        const auto member = location.find(player);
+        if (member == location.end() || member->second != from->second)
+            return reject("actor_room_mismatch");
+    }
     const auto source = from->second->key;
     const auto target = destination(*from->second, index, dimension);
     if (!target)
-        return false;
-    return runtime::requestRoom({static_cast<std::uint8_t>(at<int>(game(), layout.game.stage)),
-                                 static_cast<std::uint8_t>(at<int>(game(), layout.game.stageType)),
-                                 static_cast<std::uint8_t>(source.dimension),
-                                 static_cast<std::uint8_t>(target->dimension),
-                                 static_cast<std::int16_t>(source.index),
-                                 static_cast<std::int16_t>(target->index), teleport});
+        return reject("destination_invalid");
+    if (!runtime::requestRoom({static_cast<std::uint8_t>(at<int>(game(), layout.game.stage)),
+                               static_cast<std::uint8_t>(at<int>(game(), layout.game.stageType)),
+                               static_cast<std::uint8_t>(source.dimension),
+                               static_cast<std::uint8_t>(target->dimension),
+                               static_cast<std::int16_t>(source.index),
+                               static_cast<std::int16_t>(target->index), teleport}))
+        reject("session_not_ready");
 }
 std::array<int, engine::native_rooms::doorCount> entranceNeighbors(const Key& key) {
     const auto& descriptor = layout.roomDescriptor;
@@ -1432,8 +1480,7 @@ void transitionRequest(void* g, int index, int direction, int animation, void* p
             return;
         }
     if (runtime::replica()) {
-        if (!remoteCommand(who, index, dimension, teleport))
-            logger("mod_room_command=REJECTED local_actor_unresolved");
+        remoteCommand(who, index, dimension, teleport);
         return;
     }
     if (animation == 12 && who) {
@@ -1562,8 +1609,7 @@ void __attribute__((fastcall)) change(void* g, void*, int index, int dimension) 
         return;
     }
     if (runtime::replica()) {
-        if (!remoteCommand(currentActor(), index, dimension, false))
-            logger("mod_room_command=REJECTED local_actor_unresolved");
+        remoteCommand(currentActor(), index, dimension, false);
         return;
     }
     if (!queue(currentActor(), index, dimension, at<int>(game(), layout.game.enterDoor)))
@@ -1642,6 +1688,28 @@ void destroy(Room& room) {
         release(room.pointer, layout.room.size);
     }
 }
+// At most one cleared, ordinary host room can wait off the simulation roster
+// for a different seat following through the door. Its descriptor is saved
+// at departure, not at eviction; a cold revisit still uses native Init.
+struct WarmRoom {
+    using Clock = std::chrono::steady_clock;
+    std::unique_ptr<Room> room;
+    Clock::time_point until{};
+    unsigned departed{};
+
+    void discard() {
+        if (room) {
+            destroy(*room);
+            room.reset();
+        }
+    }
+    void expire() {
+        if (room && Clock::now() >= until)
+            discard();
+    }
+};
+WarmRoom warm;
+
 using LuaFn = int(__cdecl*)(lua_State*);
 isaac::lua::API lua{};
 int dealChances(lua_State* L) {
@@ -2700,15 +2768,17 @@ bool update(void* pointer, RoomCall original) {
     }
     for (auto& [key, room] : loaded) {
         (void)key;
-        if (room->replicaShell || occupants(*room).empty())
+        if (room->replicaShell)
+            continue;
+        auto players = occupants(*room);
+        if (players.empty())
             continue;
         if (runtime::replica()) {
-            const auto players = occupants(*room);
             if (std::find(players.begin(), players.end(), participant(runtime::localViewSlot())) ==
                 players.end())
                 continue;
         }
-        Scope scope(*room);
+        Scope scope(*room, std::move(players));
         // netfix-seam:begin S70 roster: a final fight gathers the shown seats only
         if (!runtime::replica() && netfix::roster::partyMissing(soundAudience(), connectedMask) &&
             // netfix-seam:end S70
@@ -2764,9 +2834,12 @@ bool half(void (*original)()) {
     presentation::IntroSimulationScope intro;
     for (auto& [key, room] : loaded) {
         (void)key;
-        if (room->replicaShell || occupants(*room).empty())
+        if (room->replicaShell)
             continue;
-        Scope scope(*room);
+        auto players = occupants(*room);
+        if (players.empty())
+            continue;
+        Scope scope(*room, std::move(players));
         if (presentation::roomPaused())
             continue;
         original();
@@ -2903,19 +2976,28 @@ bool takeFloorChange() {
 int floorSourceRoom() {
     return floorSource.room(at<int>(game(), layout.game.roomIndex));
 }
-bool receiveRoomRequest(unsigned slot, const lan::RoomRequest& request) {
+const char* receiveRoomRequest(unsigned slot, const lan::RoomRequest& request) {
     if (slot >= lan::maxPlayers || runtime::replica() || !stateReady() ||
-        !(connectedMask & (1u << slot)) || at<int>(game(), layout.game.stage) != request.stage ||
+        !(connectedMask & (1u << slot)))
+        return "not_ready";
+    if (at<int>(game(), layout.game.stage) != request.stage ||
         at<int>(game(), layout.game.stageType) != request.type)
-        return false;
+        return "floor_changed";
     const auto head = participant(slot);
     const auto from = findRoom(head);
-    if (!from || from->key.index != request.source ||
-        from->key.dimension != request.sourceDimension)
-        return false;
+    if (!from)
+        return "source_missing";
+    if (from->key.index != request.source || from->key.dimension != request.sourceDimension) {
+        // The input simulation may have already crossed the door before the
+        // reliable command arrives. This is not permission to move again.
+        if (!request.teleport && from->key.index == request.destination &&
+            from->key.dimension == request.dimension)
+            return "already_arrived";
+        return "source_changed";
+    }
     const auto target = destination(*from, request.destination, request.dimension);
     if (!target)
-        return false;
+        return "destination_invalid";
     // Requests carry a validated source/destination, not the guest's native
     // EnterDoor. Reconstruct an unambiguous adjacent entrance on authority;
     // keeping source coordinates would land on the opposite wall of a resident
@@ -2936,10 +3018,13 @@ bool receiveRoomRequest(unsigned slot, const lan::RoomRequest& request) {
             transition(reinterpret_cast<void*>(game()), nullptr, target->index, leave % 4,
                        walkAnimation, reinterpret_cast<void*>(head), target->dimension);
             return std::any_of(pending.begin(), pending.end(),
-                               [head](const auto& value) { return value.player == head; });
+                               [head](const auto& value) { return value.player == head; })
+                       ? nullptr
+                       : "transition_not_queued";
         }
     }
-    return queue(head, target->index, target->dimension, door, request.teleport);
+    return queue(head, target->index, target->dimension, door, request.teleport) ? nullptr
+                                                                                 : "entry_denied";
 }
 std::vector<SavedLocation> captureLocations() {
     std::vector<SavedLocation> result;
@@ -3183,7 +3268,7 @@ struct RoomTransfer {
     Request request;
     Room* from;
     Room* to = nullptr;
-    bool created = false, protect = false;
+    bool created = false, protect = false, resumed = false;
     std::vector<Address> actors, companions;
     std::optional<Vec2> landing;
 
@@ -3234,6 +3319,18 @@ struct RoomTransfer {
             }
             for (unsigned i = 0; i < nativeContext.size(); ++i)
                 nativeContext[i] = readContext(i);
+        }
+        warm.expire();
+        if (warm.room && warm.room->key == request.destination) {
+            if (!resolved && !request.teleport && !request.landing && request.door >= 0 &&
+                request.door < 8 && !restoringSavedLocations && !runtime::replica() &&
+                warm.departed != slotOf(request.player) && !loaded.contains(request.destination)) {
+                loaded.emplace(request.destination, std::move(warm.room));
+                resumed = true;
+                logger("room_warm=hit index=" + std::to_string(request.destination.index));
+            } else {
+                warm.discard();
+            }
         }
         auto found = loaded.find(request.destination);
         created = found == loaded.end() || found->second->replicaShell;
@@ -3313,6 +3410,11 @@ struct RoomTransfer {
     }
 
     void initialize() {
+        if (resumed) {
+            to->clock.advance(at<int>(game(), layout.game.frame), true,
+                              at<int>(to->pointer, layout.room.enteredFrame));
+            engine<RoomCall>(bindings.entry.roomUpdateMusic)(reinterpret_cast<void*>(to->pointer));
+        }
         if (!created)
             return;
         if (runtime::replica()) {
@@ -3370,6 +3472,7 @@ struct RoomTransfer {
     }
 
     void arrive() {
+        diagnostics::Scope timing("room.arrive");
         // Native Maze may select a covered grid cell of a large room. Keep
         // that entry context, but compare identity through its descriptor.
         const auto actual = destination(*to, at<int>(game(), layout.game.roomIndex),
@@ -3426,7 +3529,10 @@ struct RoomTransfer {
                     engine<RoomCall>(bindings.entry.familiarResetRoomState)(
                         reinterpret_cast<void*>(entity));
         }
-        runtime::roomEntered(request.door);
+        {
+            diagnostics::Scope callback("room.entry_callback");
+            runtime::roomEntered(request.door);
+        }
         if (created) {
             to->clock.reset(at<int>(game(), layout.game.frame));
         }
@@ -3453,7 +3559,10 @@ struct RoomTransfer {
     }
 
     void run(bool resolve) {
-        leave();
+        {
+            diagnostics::Scope timing("room.leave");
+            leave();
+        }
         struct NativeTransfer {
             bool previous = transferring;
             Address previousSave = skipSave;
@@ -3470,6 +3579,7 @@ struct RoomTransfer {
             at<int>(game(), layout.game.leaveDoor) = -1;
             at<int>(game(), layout.game.enterDoor) = request.door;
             {
+                diagnostics::Scope timing("room.native_entry");
                 NativeTransfer nativeTransfer;
                 engine::native_room_routing::withResolvedRoomEntry(
                     [&](engine::native_room_routing::RoomArrival resolved) {
@@ -3489,6 +3599,7 @@ struct RoomTransfer {
             prepare();
             Scope scope(*to, actors);
             {
+                diagnostics::Scope timing("room.native_entry");
                 NativeTransfer nativeTransfer;
                 skipSave = to->pointer;
                 initialize();
@@ -3506,15 +3617,20 @@ struct RoomTransfer {
     }
 };
 } // namespace
-void finishFrame() {
+bool finishFrame() {
     if (scopes.depth())
-        return;
+        return false;
+    if (restoringSavedLocations || pendingStage || pendingRestart || pendingTeamTransition ||
+        pendingExit || pendingDogma)
+        warm.discard();
+    else
+        warm.expire();
     if (enabled)
         actors::forgetRemoved(location, values(roster()));
     if (pendingExit) {
         requestExit(*pendingExit);
         pendingExit.reset();
-        return;
+        return false;
     }
     if (resumeStage && !enabled && at<int>(game(), layout.game.stageTransition) == 0 &&
         at<int>(game(), layout.game.roomTransition) == 0) {
@@ -3536,7 +3652,7 @@ void finishFrame() {
         }
     }
     if (!enabled)
-        return;
+        return false;
     if (pendingDogma) {
         const auto source = *pendingDogma;
         pendingDogma.reset();
@@ -3557,8 +3673,9 @@ void finishFrame() {
         originalTransition(reinterpret_cast<void*>(game()), -10, -1, 1, nullptr, -1);
         originalNativeRoomChange(reinterpret_cast<void*>(game() + layout.game.roomTransition));
         logger("cinematic_transaction=BEGIN dogma_beast");
-        return;
+        return false;
     }
+    std::map<Key, unsigned> departures;
     std::function<void()> beginTeamTransition;
     if (pendingTeamTransition) {
         auto transition = std::move(*pendingTeamTransition);
@@ -3583,7 +3700,7 @@ void finishFrame() {
         pendingRestart = 0;
     }
     if (rewind::executePending())
-        return;
+        return false;
     if (pendingRestart == 2) {
         // The host's native confirmation changes Seeds, lap counters, players
         // and the floor directly. Run it once with the complete roster, after
@@ -3593,7 +3710,7 @@ void finishFrame() {
         resumeStage = true;
         originalVictoryLap(reinterpret_cast<void*>(game()));
         logger("floor_transaction=VICTORY_LAP");
-        return;
+        return false;
     }
     if (pendingRestart == 1) {
         // Consume the queued request before checkpointing: stateReady rejects
@@ -3613,7 +3730,7 @@ void finishFrame() {
         resumeStage = true;
         originalRKey();
         logger("floor_transaction=R_KEY");
-        return;
+        return false;
     }
     if (pendingStage) {
         const auto request = *pendingStage;
@@ -3655,7 +3772,7 @@ void finishFrame() {
         // with the same complete roster that native departure will use.
         if (!floorSource.begin(request.sourceRoom)) {
             runtime::abort("Invalid native floor source room");
-            return;
+            return false;
         }
         using ChestEnding = int(__stdcall*)(bool);
         if (request.animation != 4 || runtime::replica() ||
@@ -3676,7 +3793,7 @@ void finishFrame() {
         // The complete native roster is available until the first departure update.
         if (!request.same && animation == ordinaryStageAnimation)
             runtime::ordinaryFloorDeparture();
-        return;
+        return false;
     }
     setConnected(connectedMask);
     if (!runtime::replica()) {
@@ -3706,8 +3823,9 @@ void finishFrame() {
         preparedDepartures.clear();
         if (beginTeamTransition)
             beginTeamTransition();
-        return;
+        return false;
     }
+    bool movedLocal = false;
     auto requests = std::move(pending);
     pending.clear();
     for (const auto& request : requests) {
@@ -3734,16 +3852,25 @@ void finishFrame() {
             continue;
         }
         if (!runtime::replica() && !restoringSavedLocations) {
+            diagnostics::Scope timing("room.checkpoint");
             const auto locations = captureLocations();
             withCheckpointRoster([&] {
                 Scope scope(*from, values(roster()));
                 rewind::remember(slotOf(request.player), request.door, locations);
             });
         }
+        const bool local = request.player == participant(runtime::localViewSlot());
+        diagnostics::Scope timing("room.transfer");
         RoomTransfer transfer(request);
         transfer.run(compat::routes::resolveRoomCurse(
             runtime::replica(), restoringSavedLocations || request.routing == RoomRouting::resolved,
             engine::native_room_routing::currentCurses()));
+        if (from != transfer.to && !runtime::replica() && !request.teleport && request.door >= 0 &&
+            request.door < 8 && !restoringSavedLocations && !beginTeamTransition &&
+            from->key.dimension == 0 && transfer.to->key.dimension == 0)
+            departures[from->key] = slotOf(request.player);
+        if (local && findRoom(request.player) != from)
+            movedLocal = true;
     }
     preparedDepartures.clear();
     if (beginTeamTransition)
@@ -3764,19 +3891,42 @@ void finishFrame() {
     // creates a fresh room through native initialization, preserving cleared
     // enemies/pickups while resetting transient room state as vanilla does.
     for (auto it = loaded.begin(); it != loaded.end();) {
-        if (!occupants(*it->second).empty()) {
+        if (std::ranges::any_of(rosterView(roster()), [&](Address player) {
+                return findRoom(player) == it->second.get();
+            })) {
             ++it;
             continue;
         }
+        diagnostics::Scope unloading("room.unload");
         {
             Scope scope(*it->second);
             if (!it->second->replicaShell && !runtime::replica())
                 originalSave(reinterpret_cast<void*>(it->second->pointer));
         }
         logger("room_unload index=" + std::to_string(it->first.index));
-        destroy(*it->second);
+        static const bool cache = [] {
+            const auto* opt = std::getenv("SC_WARM_ROOM");
+            return !opt || std::string_view(opt) != "0";
+        }();
+        auto& room = *it->second;
+        auto exit = departures.find(it->first);
+        using IsClear = bool(__attribute__((thiscall))*)(void*);
+        if (cache && exit != departures.end() && room.owned && !room.replicaShell &&
+            sharedOwner != &room && room.key.index >= 0 && !room.ambush.progress.active &&
+            at<int>(room.pointer, layout.room.type) == 1 &&
+            engine<IsClear>(bindings.entry.roomIsClear)(reinterpret_cast<void*>(room.pointer))) {
+            warm.discard();
+            audio::forgetRoomSounds(room.key.dimension, room.key.index);
+            warm.room = std::move(it->second);
+            warm.departed = exit->second;
+            warm.until = WarmRoom::Clock::now() + std::chrono::seconds(1);
+            logger("room_warm=park index=" + std::to_string(it->first.index));
+        } else {
+            destroy(room);
+        }
         it = loaded.erase(it);
     }
+    return movedLocal && !beginTeamTransition && !restoringSavedLocations;
 }
 void resumeAfterTransition(std::vector<SavedLocation> locations) {
     resumeLocations = std::move(locations);
@@ -3831,6 +3981,7 @@ bool prepareRewind(unsigned slot) {
     return true;
 }
 void beforeStart(bool preserveItemPixels) {
+    warm.discard();
     previousSeatRoom.fill(std::nullopt);
     replicaCompanions.clear();
     floorSource.reset();

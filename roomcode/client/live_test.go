@@ -3,11 +3,12 @@ package client
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
 
-func TestLiveDirectOnly(t *testing.T) {
+func TestLiveAutomaticRelay(t *testing.T) {
 	if os.Getenv("SC_PUBLIC_SMOKE") != "1" {
 		t.Skip("explicit public endpoint test")
 	}
@@ -71,7 +72,7 @@ func TestLiveDirectOnly(t *testing.T) {
 	wait(func() bool {
 		traffic()
 		s := host.Stats()
-		return s[2].Mode == "probing" && s[3].Mode == "direct-lan" && s[4].Mode == "direct-lan"
+		return strings.HasPrefix(s[2].Mode, "relay-") && strings.HasPrefix(s[3].Mode, "direct-") && strings.HasPrefix(s[4].Mode, "direct-")
 	})
 	before := host.Stats()
 	for i := 0; i < 15; i++ {
@@ -79,7 +80,7 @@ func TestLiveDirectOnly(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	after := host.Stats()
-	if host.Send(2, []byte("must not relay")) || after[2].DirectRX != before[2].DirectRX || after[3].DirectRX <= before[3].DirectRX || after[4].DirectRX <= before[4].DirectRX {
+	if after[2].RelayRX <= before[2].RelayRX || after[2].DirectRX != before[2].DirectRX || after[3].DirectRX <= before[3].DirectRX || after[4].DirectRX <= before[4].DirectRX {
 		t.Fatal("isolated failure", before, after)
 	}
 	fmt.Println("blocked", after)

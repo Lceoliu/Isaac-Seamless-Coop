@@ -272,6 +272,10 @@ function M.failure(status, networkError, attempt)
             return "code_closed"
         elseif message:find("room full", 1, true) then
             return "code_full"
+        elseif message:find("Direct and relay connections failed", 1, true) then
+            return "code_routes_failed"
+        elseif message:find("UDP direct connection failed", 1, true) then
+            return "code_direct_failed"
         end
         return attempt.code == "" and "code_host" or "code_fail"
     elseif attempt.reached then
@@ -482,18 +486,37 @@ function M.headFrame(id)
     return id <= 19 and id + 1 or id
 end
 
-function M.partyRows(status, mask, character, playerName, measure)
+-- Transport slots can differ from seats after simultaneous joins or a rejoin.
+local function pathKinds(stats, status)
+    local byEndpoint, bySeat = {}, {}
+    for id, mode in stats:gmatch('"(%d+)":%s*{%s*"Mode":%s*"([^"]+)"') do
+        byEndpoint[tonumber(id)] = mode:match("^relay%-") and "relay"
+            or mode:match("^direct%-") and "direct"
+            or "probe"
+    end
+    if status.roomPeer0 == nil then
+        return byEndpoint
+    end
+    for seat = 0, (status.players or 0) - 1 do
+        bySeat[seat + 1] = byEndpoint[status["roomPeer" .. seat]]
+    end
+    return bySeat
+end
+
+function M.partyRows(status, mask, character, playerName, measure, paths, lang)
     local rows = {}
     for _, seat in ipairs(shownSeats(status, mask)) do
         if (status.connected & (1 << seat)) ~= 0 then
             local id = status["character" .. seat]
             local nickname = playerName(seat)
             local title = nickname ~= "" and nickname:gsub("%c", " ") or character(id)
+            local kind = paths and paths[seat + 1]
+            local suffix = kind and "  " .. T(lang, "path_" .. kind) or ""
             rows[#rows + 1] = {
                 seat = seat,
                 number = roster.number(seat, mask),
                 head = M.headFrame(id),
-                name = M.fit(title, LIST_WIDTH - 86, measure),
+                name = M.fit(title, LIST_WIDTH - 86 - measure(suffix), measure) .. suffix,
             }
         end
     end
@@ -995,6 +1018,8 @@ local KEPT = {
     kicked = true,
     guard = true,
     code_fail = true,
+    code_direct_failed = true,
+    code_routes_failed = true,
 }
 -- Every frame (menu and run): a direct join got into the room; a session of ours is live again
 -- (the kept failure goes); this guest's session just ended (keep why).
@@ -1096,25 +1121,23 @@ local function returnToCode(ui, status, edit)
     modules["netfix/online_entry"].returnToCode(attempt.code, edit)
 end
 
--- The carrier reports one-based peer IDs. Group them in numeric order so P10
--- follows P9 even when the serialized object's keys are lexicographically sorted.
-local function routeLabels(stats, lang)
-    local modes, direct, probing = {}, {}, {}
-    for id, mode in stats:gmatch('"(%d+)":%s*{%s*"Mode":%s*"([^"]+)"') do
-        modes[tonumber(id)] = mode
-    end
-    for id = 1, native.max_players do
-        if modes[id] then
-            local group = modes[id] == "probing" and probing or direct
-            group[#group + 1] = "P" .. id
-        end
-    end
+local function routeLabels(stats, lang, status)
+    local paths = pathKinds(stats, status)
     local groups = {}
-    if #probing > 0 then
-        groups[#groups + 1] = T(lang, "code_probing", table.concat(probing, " "))
-    end
-    if #direct > 0 then
-        groups[#groups + 1] = T(lang, "code_direct", table.concat(direct, " "))
+    for _, kind in ipairs({ "probe", "direct", "relay" }) do
+        local labels = {}
+        for id = 1, native.max_players do
+            if paths[id] == kind then
+                labels[#labels + 1] = "P" .. id
+            end
+        end
+        if #labels > 0 then
+            groups[#groups + 1] = T(
+                lang,
+                kind == "probe" and "code_probing" or "code_" .. kind,
+                table.concat(labels, " ")
+            )
+        end
     end
     return table.concat(groups, "  ")
 end
@@ -1129,7 +1152,7 @@ local function roomInvite(ui, lang)
     if now >= invite.refresh then
         local code, stats = native.net_roomcode_info()
         invite.code = #code == 13 and code:match("^[A-Z2-7]+$") or nil
-        invite.paths = routeLabels(stats, lang)
+        invite.stats = stats
         invite.refresh = now + 500
     end
     return invite
@@ -1678,6 +1701,7 @@ function M.draw(text, message, ui, rows, assets, origin, centered, addresses, ch
     messages = nil
     if phase == PHASE.lobby and status.transport == "roomcode" then
         local invite = roomInvite(ui, lang)
+        invite.paths = routeLabels(invite.stats, lang, status)
         text(T(lang, "code_label", invite.code or "…"), 25, 237, 10, INK, 300)
         text(invite.paths, 25, 250, 10, INK, 300)
     else
@@ -1935,11 +1959,24 @@ local function partyList(font, status, mask, held, now, maps, character)
         or cache.members ~= members
         or now >= cache.refresh
     then
+        local paths
+        if status.transport == "roomcode" then
+            local _, stats = native.net_roomcode_info()
+            paths = pathKinds(stats, status)
+        end
         cache = {
             runId = status.runId,
             members = members,
             refresh = now + NAME_REFRESH_MS,
-            rows = M.partyRows(status, mask, character, native.menu_player_name, measure(10)),
+            rows = M.partyRows(
+                status,
+                mask,
+                character,
+                native.menu_player_name,
+                measure(10),
+                paths,
+                M.lang()
+            ),
         }
         run.list = cache
     end
