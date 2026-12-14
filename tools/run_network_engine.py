@@ -493,14 +493,15 @@ def main():
         )
 
     def release_solo_gui(pid, action):
-        # Read native menu state and send normal key events. Never write menu
+        # Target the owned window with a short key pair so focus changes cannot
+        # leave a direction repeating between cursor reads. Never write menu
         # fields or invoke the legacy memory-based solo fixture.
         if action == "save-exit":
-            control(pid, "Keys", "{ESC}")
+            control(pid, "PostKeys", "{ESC}")
             time.sleep(0.3)
             exit_key = "{UP}" if selected_profile["backend"] == "repentance_plus" else "{DOWN}"
             for key in (exit_key, "{ENTER}"):
-                control(pid, "Keys", key)
+                control(pid, "PostKeys", key)
                 time.sleep(0.2)
             return
         lab, role = labs[processes.index(pid)], roles[processes.index(pid)]
@@ -541,7 +542,7 @@ def main():
                         else:
                             key = "{LEFT}" if snapshot["fileSelected"] else "{ENTER}"
             if key:
-                control(pid, "Keys", key)
+                control(pid, "PostKeys", key)
             time.sleep(0.2)
             snapshot = menu_state(pid)
         else:
@@ -559,13 +560,13 @@ def main():
         for _ in range(10):
             if snapshot["selected"] == target:
                 break
-            control(pid, "Keys", "{UP}" if snapshot["selected"] > target else "{DOWN}")
+            control(pid, "PostKeys", "{UP}" if snapshot["selected"] > target else "{DOWN}")
             time.sleep(0.2)
             snapshot = menu_state(pid)
         else:
             raise RuntimeError(f"Native solo menu row was not selected: {snapshot}")
         result.setdefault("solo_gui", []).append({"role": role, "action": action, "menu": snapshot})
-        control(pid, "Keys", "{ENTER}")
+        control(pid, "PostKeys", "{ENTER}")
         if action == "show-lobby":
             for _ in range(30):
                 time.sleep(0.2)
@@ -585,7 +586,7 @@ def main():
                     break
             else:
                 raise RuntimeError(f"Native solo character menu was not reached: {snapshot}")
-            control(pid, "Keys", "{ENTER}")
+            control(pid, "PostKeys", "{ENTER}")
 
     relay = None
     floor_hud = None
