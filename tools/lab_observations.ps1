@@ -1,3 +1,5 @@
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop
+
 function Get-LabObservationLayout([System.Diagnostics.Process]$GameProcess) {
     if ($GameProcess.Path -notmatch '^D:\\isaac-lan-lab\\[^\\]+\\game\\isaac-ng\.exe$') {
         throw 'An isolated game is required.'
@@ -6,10 +8,10 @@ function Get-LabObservationLayout([System.Diagnostics.Process]$GameProcess) {
     if (-not (Test-Path -LiteralPath (Join-Path $lab '.isaac-lan-lab') -PathType Leaf)) {
         throw 'A marked isolated game is required.'
     }
-    $gameProfile = Get-Content -Raw -LiteralPath (Join-Path $lab 'game-profile.json') | ConvertFrom-Json
+    $gameProfile = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $lab 'game-profile.json') | ConvertFrom-Json
     foreach ($edition in 'repentance', 'repentance_plus') {
         $directory = Join-Path $PSScriptRoot "../src/engine/versions/$edition"
-        $profile = Get-Content -Raw -LiteralPath (Join-Path $directory 'profile.json') | ConvertFrom-Json
+        $profile = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $directory 'profile.json') | ConvertFrom-Json
         if ($gameProfile.game_build -ceq $profile.game_build) {
             return Import-PowerShellDataFile -LiteralPath (Join-Path $directory 'lab_observations.psd1')
         }

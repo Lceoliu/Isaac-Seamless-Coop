@@ -32,6 +32,8 @@ std::uintptr_t game() {
 using Plain = void(__cdecl*)();
 using Method = void(__attribute__((thiscall)) *)(void*);
 Plain originalSave, originalDelete, originalRerun, originalControls;
+using SaveWithWord = void(__stdcall*)(unsigned);
+SaveWithWord originalSaveWithWord;
 Method originalSlotDelete;
 Method originalSerialize, originalExecuteStart, originalUpdate, originalConsoleUpdate, originalMenu;
 struct Seeds {
@@ -117,6 +119,9 @@ void __attribute__((fastcall)) consolePrintHook(void* object, void*, const void*
 void __cdecl saveHook() {
     callbacks.save(originalSave);
 }
+void __stdcall saveWithWordHook(unsigned word) {
+    callbacks.save([word] { originalSaveWithWord(word); });
+}
 void __cdecl deleteHook() {
     if (callbacks.protectsSoloSave())
         suppressDelete();
@@ -191,7 +196,9 @@ bool installHooks(std::uintptr_t base, const Callbacks& handlers) {
     native_session::SessionHooks hooks;
     return installFloorGeneration(base, handlers.largeFloor) &&
            installGeneratedChallenge(base, handlers.deleteThis, handlers.rewardChallenge) &&
-           hooks.add(base + binding.entry.save, saveHook, originalSave) &&
+           (binding.entry.saveStackWord
+                ? hooks.add(base + binding.entry.save, saveWithWordHook, originalSaveWithWord)
+                : hooks.add(base + binding.entry.save, saveHook, originalSave)) &&
            hooks.add(base + binding.entry.deleteSave, deleteHook, originalDelete) &&
            (!binding.entry.deleteSlotFile ||
             hooks.add(base + binding.entry.deleteSlotFile, deleteSlotHook, originalSlotDelete)) &&
@@ -255,10 +262,15 @@ unsigned saveSlot() {
     return at<unsigned>(manager(), binding.managerLayout.saveSlot);
 }
 void captureSave() {
-    using Capture = void(__attribute__((thiscall))*)(void*, void*);
-    reinterpret_cast<Capture>(image + binding.entry.capture)(
-        reinterpret_cast<void*>(game()),
-        reinterpret_cast<void*>(manager() + binding.managerLayout.saveState));
+    auto* object = reinterpret_cast<void*>(game());
+    auto* state = reinterpret_cast<void*>(manager() + binding.managerLayout.saveState);
+    if (binding.entry.saveStackWord) {
+        using Capture = void(__attribute__((thiscall))*)(void*, void*, unsigned);
+        reinterpret_cast<Capture>(image + binding.entry.capture)(object, state, 0);
+    } else {
+        using Capture = void(__attribute__((thiscall))*)(void*, void*);
+        reinterpret_cast<Capture>(image + binding.entry.capture)(object, state);
+    }
 }
 void suppressDelete() {
     at<bool>(manager(), binding.managerLayout.deleteSaveRequested) = false;

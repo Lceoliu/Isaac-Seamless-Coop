@@ -118,6 +118,7 @@ constinit const Bindings bindings{
             .constructSeeds = backend::entry::runtimeNetSeedConstructor,
             .setSeed = backend::entry::runtimeNetSetSeed,
             .startNew = backend::entry::runtimeNetStartGame,
+            .saveStackWord = true,
         },
     .managerLayout =
         {

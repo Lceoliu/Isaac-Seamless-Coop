@@ -15,6 +15,8 @@ struct Entries {
     std::uint32_t parseSeed, constructSeeds, setSeed, startNew;
     // Original Repentance also erases this slot directly during a no-save exit.
     std::uint32_t deleteSlotFile = 0;
+    // J522 callees consume an additional 32-bit stack slot on both save paths.
+    bool saveStackWord = false;
 };
 struct Manager {
     unsigned scene, saveSlot, progress, saveState, continueAvailable, continueRequested;

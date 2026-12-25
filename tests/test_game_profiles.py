@@ -304,7 +304,7 @@ def test_metadata_alone_cannot_enable_an_incomplete_native_backend(tmp_path):
         source_profile("repentance", root=tmp_path)
     (tmp_path / "CMakeLists.txt").write_text(
         "cmake_minimum_required(VERSION 3.20)\nproject(backend_fixture NONE)\n"
-        f'include("{ROOT / "cmake/Backend.cmake"}")\n'
+        f'include("{(ROOT / "cmake/Backend.cmake").as_posix()}")\n'
     )
     build = tmp_path / "build"
     result = subprocess.run(
@@ -322,7 +322,7 @@ def test_resource_fixtures_match_each_backends_metadata():
     # must not drift from the metadata that the native bridge actually exports.
     for backend, vanilla in [("repentance_plus", False), ("repentance", True)]:
         script = f'''
-local r = dofile("{ROOT}/tests/fixtures/presentation_assets.lua")({str(vanilla).lower()})
+local r = dofile("{ROOT.as_posix()}/tests/fixtures/presentation_assets.lua")({str(vanilla).lower()})
 print(tostring(r.native_lobby))
 for _,name in ipairs({{"small", "normal", "heading"}}) do
     print(r.fonts[name].path)
