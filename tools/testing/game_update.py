@@ -86,18 +86,23 @@ class Acceptance:
             "--exec",
             "bash",
             "-ec",
-            'if [ -n "$1" ]; then source "$1"; fi; '
-            "python3 tools/test.py --profile full --jobs 2 --build-dir ../core --report-dir ../full-report",
+            'root="$PWD"; evidence=$(wslpath -u "$2"); if [ -n "$1" ]; then source "$1"; fi; '
+            'cd "$root"; python3 tools/test.py --profile full --jobs 2 '
+            '--build-dir "$evidence/core" --report-dir "$evidence/full-report"',
             "accept",
             wsl_env or "",
+            self.evidence,
         )
-        report = json.loads((self.source.parent / "full-report/summary.json").read_bytes())
+        report = json.loads((self.evidence / "full-report/summary.json").read_bytes())
         if not report["passed"] or report["profile"] != "full":
             raise ValueError("Offline acceptance failed")
 
     def prepare(self, exe, fixtures, role):
         build = self.source / ENGINE
-        lab = self.evidence / ("lab-" + role)
+        # lab_window.ps1 only controls direct children of this dedicated directory.
+        lab = Path("D:/isaac-lan-lab") / f"sc-{self.evidence.name}-{role}"
+        if not lab.parent.is_dir() or lab.parent.is_symlink():
+            raise ValueError("Use the dedicated D:/isaac-lan-lab directory")
         game = exe.parent
         self.run(
             "prepare-" + role,
