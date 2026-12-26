@@ -2,6 +2,8 @@
 // The engine adapter is initialized after Windows releases the loader lock,
 // before the game's executable entry point can discover profiles or load Lua.
 #include <windows.h>
+#include <shellapi.h>
+#include <fstream>
 #include <cstdint>
 #include <cwchar>
 #include <cstring>
@@ -47,6 +49,34 @@ void restoreEntry() {
     DWORD ignored;
     VirtualProtect(entry, 2, old, &ignored);
 }
+void reportVanilla() {
+    // The game is already running. No network access or changes to the installation.
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    if (!GetFileAttributesExW(executable, GetFileExInfoStandard, &info))
+        return;
+    const auto stamp = std::string(ISAAC_LAN_VERSION) + ":" +
+                       std::to_string(info.ftLastWriteTime.dwHighDateTime) + ":" +
+                       std::to_string(info.ftLastWriteTime.dwLowDateTime) + ":" +
+                       std::to_string(info.nFileSizeLow);
+    const auto file =
+        std::filesystem::path(executable).parent_path() / L"isaac-lan/vanilla-notice.txt";
+    std::string last;
+    if (std::ifstream(file) >> last && last == stamp)
+        return;
+    const auto answer = MessageBoxW(
+        nullptr,
+        L"当前游戏版本与 Seamless Coop 不兼容。本次已跳过联机模组，游戏照常启动。"
+        L"\n\n是否打开官方发布页检查更新？也可以在安装器中点击「在线更新」。"
+        L"\n选择「否」后，此版本不再提醒。",
+        L"Seamless Coop", MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION | MB_SETFOREGROUND);
+    if (answer == IDYES)
+        ShellExecuteW(nullptr, L"open",
+                      L"https://github.com/Lceoliu/Isaac-Seamless-Coop/releases/latest", nullptr,
+                      nullptr, SW_SHOWNORMAL);
+    else if (answer == IDNO && !(std::ofstream(file) << stamp))
+        OutputDebugStringW(L"Seamless Coop: failed to save vanilla notice preference.");
+}
+
 DWORD WINAPI initialize(void*) {
     isaac::loader::Extension loaded;
     try {
@@ -54,6 +84,11 @@ DWORD WINAPI initialize(void*) {
                                      ISAAC_LAN_VERSION, GetModuleHandleW(nullptr), imageSize);
     } catch (...) {
         loaded.failure = {isaac::startup::Code::extensionLoad, executable, {}, {}};
+    }
+    if (loaded.vanilla) {
+        restoreEntry();
+        reportVanilla();
+        return 0;
     }
     const DWORD result =
         loaded.bootstrap ? loaded.bootstrap(nullptr) : isaac::startup::value(loaded.failure.code);

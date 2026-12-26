@@ -106,6 +106,22 @@ int wmain(int argc, wchar_t** argv) {
             publish(source, compatible, "0.6.5", next);
             require(chosen(game, next).empty(),
                     "product: an unknown game build gets no Workshop DLL");
+            const auto image = gameImage(next);
+            const auto selected = [&](const fs::path& path) {
+                return isaac::loader::load(path, "0.6.3", image.data(), image.size());
+            };
+            const auto fallback = selected(game);
+            require(fallback.vanilla && !fallback.module && !fallback.bootstrap,
+                    "product: resume vanilla before loading an unknown build");
+            require(!selected(temporary.root).vanilla, "unmarked directories must not fail open");
+            const auto lab = temporary.root / "game";
+            write(lab / ".isaac-lan-install", "IsaacLAN/1\n");
+            SetEnvironmentVariableW(L"ISAAC_LAN_LAB_ROOT", temporary.root.c_str());
+            require(!selected(lab).vanilla, "an isolated run must never pass by loading vanilla");
+            SetEnvironmentVariableW(L"ISAAC_LAN_LAB_ROOT", nullptr);
+            const auto known = gameImage(*plus);
+            require(!isaac::loader::load(lab, "0.6.3", known.data(), known.size()).vanilla,
+                    "missing backend on a supported game is not a version mismatch");
             require(!fs::exists(cache) || fs::is_empty(cache), "product: nothing is cached");
             std::cout << "netfix product loader: installed DLL only\n";
         } else {

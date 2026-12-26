@@ -53,8 +53,16 @@ Extension load(const std::filesystem::path& game, std::string_view baselineVersi
         nullptr,
         nullptr,
         {startup::Code::gameCompatibility, (game / L"isaac-ng.exe").wstring(), {}, {}}};
-    if (detection.ambiguous || (isolated && !version))
-        return unsupported;
+    if (detection.ambiguous || !version) {
+        if (netfix::product::installedExtensionOnly && !isolated &&
+            std::filesystem::is_regular_file(game / L".isaac-lan-install")) {
+            auto skipped = unsupported;
+            skipped.vanilla = true;
+            return skipped;
+        }
+        if (isolated || detection.ambiguous || netfix::product::installedExtensionOnly)
+            return unsupported;
+    }
     std::filesystem::path fallback;
     updates::GameTarget target{};
     if (version) {
@@ -71,8 +79,6 @@ Extension load(const std::filesystem::path& game, std::string_view baselineVersi
     }
     updates::Selection selection;
     // netfix-seam:begin S35 netfix product: the extension DLL only from the installation
-    if (netfix::product::installedExtensionOnly && !version)
-        return unsupported;
     if (isolated || netfix::product::installedExtensionOnly) {
         // netfix-seam:end S35
         selection.candidates.push_back(fallback);

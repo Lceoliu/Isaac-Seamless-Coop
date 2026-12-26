@@ -31,6 +31,7 @@ def main():
             "/resource:" + str(archive) + ",Payload.zip",
             "/out:" + str(exe),
             str(package / "Setup.cs"),
+            str(package / "OnlineUpdate.cs"),
             str(package / "InstallerHome.cs"),
         ],
         check=True,

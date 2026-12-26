@@ -69,7 +69,7 @@ internal static class Setup {
         }
     }
 
-    internal static int Run(string mode, string game, string archive, out string output) {
+    internal static int Run(string mode, string game, string archive, out string output, OnlineUpdate online=null) {
         string tmp=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"Seamless-Coop-"+Guid.NewGuid().ToString("N"))).FullName;
         try {
             using(var payload=Assembly.GetExecutingAssembly().GetManifestResourceStream("Payload.zip"))
@@ -82,7 +82,8 @@ internal static class Setup {
             }
             var scripts=Directory.GetFiles(tmp,"install.ps1",SearchOption.AllDirectories);
             if(scripts.Length!=1) throw new InvalidDataException("安装器内容不完整。");
-            if(archive!=null && mode!="Uninstall") LoadUpdate(Path.GetDirectoryName(scripts[0]),archive);
+            if(online!=null) online.Stage(Path.GetDirectoryName(scripts[0]));
+            else if(archive!=null && mode!="Uninstall") LoadUpdate(Path.GetDirectoryName(scripts[0]),archive);
             string args="-NoLogo -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File \""+scripts[0]+"\" -Mode "+mode;
             if(game!=null) args+=" -GameDirectory \""+Path.Combine(Path.GetFullPath(game),".")+"\"";
             var info=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),args);
@@ -94,8 +95,8 @@ internal static class Setup {
             }
         } finally { Directory.Delete(tmp,true); }
     }
-    internal static string Check(string mode,string path,string archive) {
-        string output; if(Run(mode,path,archive,out output)!=0) throw new InvalidOperationException(output);
+    internal static string Check(string mode,string path,string archive,OnlineUpdate online=null) {
+        string output; if(Run(mode,path,archive,out output,online)!=0) throw new InvalidOperationException(output);
         return output;
     }
     [STAThread] static int Main(string[] args) {
@@ -104,11 +105,19 @@ internal static class Setup {
                 Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
                 using(var form=new InstallerHome()) Application.Run(form); return 0;
             }
+            if(args.Length==1 && args[0]=="--check-update"){
+                Console.WriteLine(OnlineUpdate.Latest().Version);return 0;
+            }
+            if(args.Length==3 && args[0]=="--update" && args[1]=="--game-dir"){
+                using(var writer=new StreamWriter(Console.OpenStandardOutput(),Utf8))
+                    writer.WriteLine(OnlineUpdate.Latest().Apply(args[2]));
+                return 0;
+            }
             string mode=args[0]=="--detect"?"Locate":args[0]=="--status"?"Status":args[0]=="--install"?"Install":args[0]=="--uninstall"?"Uninstall":null;
             bool detect=mode=="Locate" && args.Length==1;
             if(mode==null || (!detect && (mode=="Locate" || (args.Length!=3 && args.Length!=5) || args[1]!="--game-dir" ||
                                        (args.Length==5 && args[3]!="--package")))) {
-                Console.Error.WriteLine("Usage: Setup.exe --detect | --install|--uninstall|--status --game-dir PATH [--package RELEASE.zip]"); return 2;
+                Console.Error.WriteLine("Usage: Setup.exe --detect | --check-update | --update --game-dir PATH | --install|--uninstall|--status --game-dir PATH [--package RELEASE.zip]"); return 2;
             }
             string log; int rc=Run(mode,detect?null:args[2],args.Length==5?args[4]:null,out log);
             using(var writer=new StreamWriter(Console.OpenStandardOutput(),Utf8)) writer.WriteLine(log); return rc;

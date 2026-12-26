@@ -11,6 +11,7 @@ internal sealed class InstallerHome : Form {
         Pine=Color.FromArgb(46,92,66), Rust=Color.FromArgb(154,74,47);
     readonly TextBox path=new TextBox();
     readonly Button install=new Button(), remove=new Button(), browse=new Button(), find=new Button(), pick=new Button(), reset=new Button();
+    readonly Button online=new Button();
     readonly Label title=new Label(), summary=new Label(), current=new Label(), bundled=new Label(), gameBuild=new Label(), note=new Label(), indicator=new Label();
     readonly ToolTip tip=new ToolTip();
     readonly Timer delay=new Timer{Interval=500};
@@ -49,7 +50,10 @@ internal sealed class InstallerHome : Form {
         LabelAt(bundled,"—",450,285,191,38,F(10,true),Ink,Paper);
         ButtonAt(pick,"选择更新包…",28,342,155,35);
         ButtonAt(reset,"切回内置包",192,342,104,35);reset.Visible=false;
-        LabelAt(note,"使用安装器内置版本",305,342,335,35,F(9),Quiet,Paper);note.TextAlign=ContentAlignment.MiddleRight;
+        ButtonAt(online,"在线更新",310,342,109,35);online.Enabled=false;
+        tip.SetToolTip(online,"从 GitHub 下载并安装兼容的正式版，保留配置。更新前请退出游戏。");
+        online.Click+=async delegate{await UpdateOnline();};
+        LabelAt(note,"使用安装器内置版本",427,342,213,35,F(9),Quiet,Paper);note.TextAlign=ContentAlignment.MiddleRight;
         Line(399);
         ButtonAt(remove,"卸载",28,423,78,39);
         LabelAt(details,"查看详情",118,423,110,39,F(9),Rust,Paper);details.Cursor=Cursors.Hand;details.Visible=false;
@@ -80,6 +84,7 @@ internal sealed class InstallerHome : Form {
     void SetPath(string value){assign=true;path.Text=value??"";path.SelectionStart=0;assign=false;}
     void ShowState(string main,string sub,Color color){title.Text=main;summary.Text=sub;tip.SetToolTip(summary,sub);indicator.BackColor=color;}
     int InvalidateStatus(){
+        online.Enabled=false;
         delay.Stop();verifiedDir=null;lastError=null;details.Visible=false;state="";gameBuild.Text=current.Text="—";
         remove.Enabled=install.Enabled=false;install.Text="正在检测…";ShowState("正在检测安装状态","正在核对游戏版本、安装记录和文件。",Quiet);return ++request;
     }
@@ -112,7 +117,8 @@ internal sealed class InstallerHome : Form {
             bundled.Text=Setup.VersionLabel(Setup.M(data,"packageRelease"));
             gameBuild.Text=compatible?Setup.S(data,"gameBuild"):"不支持此版本";
             remove.Enabled=installed && state!="other";install.Enabled=compatible;
-            if(!compatible){ShowState("游戏版本不兼容","此版本不在安装包的支持范围内；不会写入游戏目录。",Rust);
+            online.Enabled=installed && state!="other" && rel!=null;
+            if(!compatible){ShowState("游戏版本不兼容",online.Enabled?"请退出游戏并点击「在线更新」，或选择兼容的安装包。":"此版本不在安装包的支持范围内；不会写入游戏目录。",Rust);
                 lastError=Setup.S(data,"detail");details.Visible=true;install.Text="暂不可安装";return;}
             switch(state){
             case "absent": ShowState("尚未安装","已找到兼容的游戏。关闭游戏后即可安装。",Quiet);install.Text="安装 Seamless Coop";break;
@@ -126,6 +132,22 @@ internal sealed class InstallerHome : Form {
             }
         }catch(Exception ex){if(Active(id)){if(chosen!=null)bundled.Text="无法识别";ErrorView("无法完成检测","请检查所选目录或更新包；可点击「查看详情」。",ex);}}
     }
+    async Task UpdateOnline(){
+        if(writing || verifiedDir==null)return;
+        string dir=verifiedDir;
+        writing=true;delay.Stop();++request;
+        path.Enabled=browse.Enabled=find.Enabled=pick.Enabled=reset.Enabled=online.Enabled=remove.Enabled=install.Enabled=false;
+        ShowState("正在检查并更新","正在核对 GitHub 正式版、游戏版本和更新包…",Quiet);
+        try{
+            string message;
+            try{
+                message=await Task.Run(()=>OnlineUpdate.Latest().Apply(dir));
+                archive=null;reset.Visible=false;note.Text="使用安装器内置版本";tip.SetToolTip(note,null);
+            }catch(Exception e){message="无法在线更新："+e.Message;}
+            await RefreshState();
+            MessageBox.Show(this,message,Setup.Title,MessageBoxButtons.OK,MessageBoxIcon.Information);
+        }finally{writing=false;path.Enabled=browse.Enabled=find.Enabled=pick.Enabled=reset.Enabled=true;}
+    }
     async Task Change(bool uninstall){
         string dir=verifiedDir,selected=archive;if(writing || dir==null)return;
         if(uninstall || selected!=null || state=="unversioned"){
@@ -134,7 +156,7 @@ internal sealed class InstallerHome : Form {
             if(MessageBox.Show(this,prompt+"\n\n"+dir,Setup.Title,MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
         }
         writing=true;delay.Stop();++request;
-        path.Enabled=browse.Enabled=find.Enabled=pick.Enabled=reset.Enabled=remove.Enabled=install.Enabled=false;
+        path.Enabled=browse.Enabled=find.Enabled=pick.Enabled=reset.Enabled=online.Enabled=remove.Enabled=install.Enabled=false;
         ShowState(uninstall?"正在卸载":"正在写入平台文件",dir,Quiet);
         Exception failure=null;
         try{
