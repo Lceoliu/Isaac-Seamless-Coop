@@ -147,6 +147,26 @@ python tools/audit_game_update.py "$env:ISAAC_GAME_EXE" --compare "$env:TEMP/isa
 
 快照必须通过安装器的原版校验。它记录入口和 HUD 的校验范围、屏蔽重定位后的上下文摘要，以及全局变量的引用位置，不保存游戏机器码。默认在旧位置前后各 2048 字节内查找，重排较大时可用 `--radius` 扩大范围。优先复核 `guard_changed`、`ambiguous` 和 `unresolved`。即使显示 `moved` 或 `unchanged`，也要核对原生调用约定、对象布局和存档格式。报告不写入后端，也不作为加载器输入。
 
+### Windows 小更新维护
+
+[maintain_game.py](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/tools/maintain_game.py) 在本机运行，不提交、不推送，也不安装到玩家目录。使用干净的本地 Git 提交，先在当前已验收游戏上执行一次 `init`。状态目录放在仓库及游戏目录之外，作为本次基线的专用目录。示例中的环境变量分别为 Steam 游戏目录、状态目录、上一轮双端隔离验收的 `before` 目录。
+
+```powershell
+$paths = @('--game', $env:ISAAC_GAME_DIR, '--state', $env:SC_UPDATE_STATE)
+python tools/maintain_game.py init @paths
+python tools/maintain_game.py once @paths
+python tools/maintain_game.py verify @paths --tier smoke --fixtures "$env:SC_TEST_SEEDS"
+python tools/maintain_game.py watch @paths --tier full --fixtures "$env:SC_TEST_SEEDS"
+```
+
+- `once` 检查一次；`watch` 前台每 120 秒检查一次，Ctrl+C 停止。仅检查本机已完成下载和部署的 Steam 250900，不轮询远端，也不替 Steam 更新游戏。游戏正在运行时等下轮。同一次更新同一档位只处理一次；要重试请显式运行 `once`。不要同时启动多个执行器。
+- [候选生成器](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/tools/game_patch.py) 只处理忏悔＋同系列向前的小更新。在独立副本中更新版本、区段、能唯一定位的具名入口及对应实验观察值；沿用全部原始校验掩码。校验改变、结果不唯一、库依赖或版本系列变化、结构或渲染专用位置移动时，停下复核 `comparison.json`。新游戏与当前版本相同或仍通过兼容检查时不发版。
+- 默认 `--tier patch` 只在新的任务目录输出 `candidate.patch`、候选源码与文案草稿。`smoke` 另做双版本打包、发布包检查和双端安装启动、战斗、换房冒烟。`full` 还做 Windows 原生与安装测试、WSL 全量离线回归、基础联机、矿车、Hornfel、两种贪婪及六结局。所有实机套件检查堆、双端退出及隔离资料恢复。`verify` 针对当前提交直接跑选定档位，不生成新版本，也不标为可发布。
+- 实机档使用有桌面会话的 Windows 测试机，先准备本项目构建工具链和独立的 `D:\isaac-lan-lab`。夹具只用验收副本中 host/client 两端的三个测试存档，不传入玩家文档目录。完整档还需按 [CI 配置](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/.github/workflows/release.yml) 准备 WSL 默认发行版；可用 `--wsl-env` 指定测试机自己的 Linux 工具链环境脚本绝对路径。保留足够空间供隔离副本、构建和画面记录使用。
+- `last.json` 指向最近任务，`result.json` 保存状态和证据位置。只有完整档全部通过才进入 `awaiting-approval`。先核对源码差异、实机画面和文案，再按仓库审批流程发版。确认后用新提交和新状态目录重新建立基线。日志、快照、夹具和验收副本不入库。
+
+安装器 `--check-update` 只查询最新正式版本；`--update --game-dir PATH` 显式更新已有安装。使用 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases) 的稳定版 ZIP 和摘要，核对后只取产品清单、两个后端及其校验程序和公用加载器；不执行下载包内的安装脚本。本地 ZIP 的兼容性限制保持不变。
+
 菜单选角的定向检查为 `presentation.menu-characters`、`bridge.challenge_menu`、`native.character-catalog`、`native.frontend-menu` 和 `net.deferred-choice`，覆盖表／里分组、原版与 Mod 配对、个人可选范围、准备后仍未知的随机选择、延迟确认、候选集合编解码和边界校验、挑战锁定和返回大厅。实机夹具 [state_character_menu.lua](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/tests/state_character_menu.lua) 在同一对隔离进程内操作两组随机项并开局，核对双端准备后仍显示问号、开局角色分别落在已选表／里范围、双端名单与原生角色一致；需要至少一对已解锁角色，可加载 [registered_characters](https://github.com/Lceoliu/Isaac-Seamless-Coop/tree/main/tests/fixtures/registered_characters)。通过 `run_network_engine.py` 的 `--frontend --menu-start` 执行，使用受保护的隔离资料、独立端口及 `--heap-check --native-record-both`。该夹具注入菜单按键事件，物理键盘与手柄仍需单独核对。
 
 离线场景通过 [`tests/offline/lua_worker.lua`](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/tests/offline/lua_worker.lua) 执行生产 Lua，[离线夹具](https://github.com/Lceoliu/Isaac-Seamless-Coop/tree/main/tests/fixtures) 提供有限接口和虚拟时间。新问题优先补能复现它的离线用例，再决定原生验收范围。

@@ -12,6 +12,7 @@ internal sealed class InstallerHome : Form {
     readonly TextBox path=new TextBox();
     readonly Button install=new Button(), remove=new Button(), browse=new Button(), find=new Button(), pick=new Button(), reset=new Button();
     readonly Button online=new Button();
+    OnlineUpdate official;
     readonly Label title=new Label(), summary=new Label(), current=new Label(), bundled=new Label(), gameBuild=new Label(), note=new Label(), indicator=new Label();
     readonly ToolTip tip=new ToolTip();
     readonly Timer delay=new Timer{Interval=500};
@@ -72,10 +73,10 @@ internal sealed class InstallerHome : Form {
         pick.Click+=async delegate{
             using(var d=new OpenFileDialog{Title="选择来源可信的 Seamless Coop 发布 ZIP",Filter="Seamless Coop 发布包 (*.zip)|*.zip"}){
                 if(d.ShowDialog(this)!=DialogResult.OK)return;
-                archive=d.FileName;note.Text=Path.GetFileName(archive);tip.SetToolTip(note,archive);reset.Visible=true;await RefreshState();
+                official=null;archive=d.FileName;note.Text=Path.GetFileName(archive);tip.SetToolTip(note,archive);reset.Visible=true;await RefreshState();
             }
         };
-        reset.Click+=async delegate{archive=null;reset.Visible=false;note.Text="使用安装器内置版本";tip.SetToolTip(note,null);await RefreshState();};
+        reset.Click+=async delegate{archive=null;official=null;reset.Visible=false;note.Text="使用安装器内置版本";tip.SetToolTip(note,null);await RefreshState();};
         install.Click+=async delegate{if(state=="current")await RefreshState();else await Change(false);};remove.Click+=async delegate{await Change(true);};
         details.Click+=delegate{if(lastError!=null)MessageBox.Show(this,lastError,Setup.Title,MessageBoxButtons.OK,MessageBoxIcon.Information);};
         FormClosing+=delegate(object sender,FormClosingEventArgs e){if(writing)e.Cancel=true;};
@@ -109,7 +110,8 @@ internal sealed class InstallerHome : Form {
             ErrorView("请选择游戏目录","此位置没有 isaac-ng.exe。请浏览游戏程序，或重新检测 Steam。",null);return;
         }
         try{
-            var data=Setup.Parse(await Task.Run(()=>Setup.Check("Status",dir,chosen)));if(!Active(id))return;
+            var trusted=official;
+            var data=Setup.Parse(await Task.Run(()=>Setup.Check("Status",dir,chosen,trusted)));if(!Active(id))return;
             verifiedDir=Setup.S(data,"directory"); state=Setup.S(data,"state");
             bool installed=(bool)data["installed"],compatible=(bool)data["gameCompatible"];
             var rel=Setup.M(data,"installedRelease"); var legacy=Setup.S(data,"legacyVersion");
@@ -141,8 +143,12 @@ internal sealed class InstallerHome : Form {
         try{
             string message;
             try{
-                message=await Task.Run(()=>OnlineUpdate.Latest().Apply(dir));
-                archive=null;reset.Visible=false;note.Text="使用安装器内置版本";tip.SetToolTip(note,null);
+                var release=await Task.Run(()=>OnlineUpdate.Latest());
+                message=await Task.Run(()=>release.Apply(dir));
+                if(release.Installed){
+                    archive=null;official=release;reset.Visible=true;
+                    note.Text="GitHub 正式版 v"+release.Version;tip.SetToolTip(note,null);
+                }
             }catch(Exception e){message="无法在线更新："+e.Message;}
             await RefreshState();
             MessageBox.Show(this,message,Setup.Title,MessageBoxButtons.OK,MessageBoxIcon.Information);
@@ -160,7 +166,7 @@ internal sealed class InstallerHome : Form {
         ShowState(uninstall?"正在卸载":"正在写入平台文件",dir,Quiet);
         Exception failure=null;
         try{
-            try{await Task.Run(()=>Setup.Check(uninstall?"Uninstall":"Install",dir,selected));}catch(Exception ex){failure=ex;}
+            try{await Task.Run(()=>Setup.Check(uninstall?"Uninstall":"Install",dir,selected,uninstall?null:official));}catch(Exception ex){failure=ex;}
             await RefreshState();if(failure!=null)MessageBox.Show(this,failure.Message,Setup.Title,MessageBoxButtons.OK,MessageBoxIcon.Error);
         }
         finally{writing=false;path.Enabled=browse.Enabled=find.Enabled=pick.Enabled=reset.Enabled=true;}

@@ -8,6 +8,12 @@
 
 后端能力 `native_emotes` 表示可使用原版轮盘和表情接口。应用装配只在能力存在时安装与绑定这些接口；文字聊天可在缺少表情接口时使用普通气泡绘制。核心房间、会话和存档能力仍是启动所必需的，不支持时不能以空实现进入联机。
 
+## Windows 版本预检与原版启动
+
+Seamless Coop 共用加载器从两个版本后端的同一份元数据生成预检表。普通安装有有效安装标记时，如果无法唯一识别版本，或对应的 PE 布局、版本标记、内存入口签名不符，加载器先恢复游戏入口，保留系统多媒体转发，不加载联机后端。用户的忽略选择记录在 `isaac-lan/vanilla-notice.txt`；判断依据是加载器版本及游戏文件的修改时间和长度。
+
+隔离实验不允许回退成原版来通过验收。已选中后端但文件缺失、加载失败、开始引导后的任何失败仍沿用启动错误处理。运行时不使用维护工具的分析报告作为加载依据。
+
 ## 更新入口与诊断实验
 
 正式更新、半帧更新和渲染入口使用[共享更新组件](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/src/engine/versions/common/bootstrap.cpp)。忏悔＋ [绑定](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/src/engine/versions/repentance_plus/bootstrap.cpp) 分别提供 `0x410fc0`、`0x309880`、`0x307ef0`；房间与渲染方法使用 ECX 接收对象，半帧方法无参数。更新组安装失败只撤销自身 Hook，渲染安装独立重试；仅成功的半帧推进才通知运行层完成。

@@ -18,6 +18,7 @@ internal sealed class OnlineUpdate {
     readonly int size;
     readonly long assetId;
     byte[] payload;
+    internal bool Installed { get; private set; }
 
     OnlineUpdate(Version version, string stem, string digest, int size, long assetId) {
         this.Version = version; this.stem = stem; this.digest = digest; this.size = size;
@@ -25,6 +26,21 @@ internal sealed class OnlineUpdate {
     }
 
     static byte[] Read(string url, int cap, bool binary=false) {
+        // Retry a dropped connection once, from byte zero. Never retry or bypass
+        // HTTP errors, release selection, or an integrity / compatibility failure.
+        try { return Fetch(url,cap,binary); }
+        catch (WebException e) {
+            if (e.Response != null || (e.Status != WebExceptionStatus.ConnectionClosed &&
+                e.Status != WebExceptionStatus.KeepAliveFailure && e.Status != WebExceptionStatus.ReceiveFailure &&
+                e.Status != WebExceptionStatus.SendFailure && e.Status != WebExceptionStatus.ConnectFailure))
+                throw;
+            System.Diagnostics.Trace.WriteLine(e.Message);
+        }
+        catch (IOException e) { System.Diagnostics.Trace.WriteLine(e.Message); }
+        return Fetch(url,cap,binary);
+    }
+
+    static byte[] Fetch(string url, int cap, bool binary) {
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
         for (int i = 0; i < 4; i++) {
             var uri = new Uri(url);
@@ -36,6 +52,7 @@ internal sealed class OnlineUpdate {
             req.UserAgent = "Isaac-Seamless-Coop-Setup";
             req.Accept = binary ? "application/octet-stream" : "application/vnd.github+json";
             req.AllowAutoRedirect = false;
+            req.KeepAlive = false;
             req.Timeout = req.ReadWriteTimeout = 30000;
             using (var response = (HttpWebResponse)req.GetResponse()) {
                 if ((int)response.StatusCode >= 300 && (int)response.StatusCode < 400) {
@@ -120,7 +137,7 @@ internal sealed class OnlineUpdate {
         if (!Object.Equals(local["installed"],true) || Setup.S(installed,"product") != Product)
             throw new InvalidOperationException("请选择已安装 Seamless Coop 的游戏目录。");
         if (new Version(Setup.S(installed,"version")) >= Version)
-            return (bool)local["gameCompatible"] ? "已安装最新或更高版本。" : "暂无更新版本，请先使用原版游戏。";
+            return "已安装最新或更高版本，未修改游戏。";
 
         if (payload == null)
             Verify(Read("https://api.github.com/repos/" + Repo + "/releases/assets/" + assetId,size,true));
@@ -132,6 +149,7 @@ internal sealed class OnlineUpdate {
         Setup.Check("Install",game,null,this);
         var result = Setup.Parse(Setup.Check("Status",game,null,this));
         if (Setup.S(result,"state") != "current") throw new InvalidOperationException("更新后验证失败，请重新检查。");
+        Installed = true;
         return "已更新至 v" + Version + "。请从 Steam 启动游戏。";
     }
 }
