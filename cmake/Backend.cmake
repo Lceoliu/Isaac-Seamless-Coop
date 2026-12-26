@@ -16,14 +16,14 @@ if(NOT EXISTS "${ISAAC_LAN_BACKEND_DIR}/sources.cmake")
 endif()
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 file(GLOB game_version_profiles CONFIGURE_DEPENDS
-     "${PROJECT_SOURCE_DIR}/src/engine/versions/*/profile.json")
+     "${PROJECT_SOURCE_DIR}/src/engine/versions/*/profile.json"
+     "${PROJECT_SOURCE_DIR}/src/engine/versions/*/entrypoints.h"
+     "${PROJECT_SOURCE_DIR}/src/engine/versions/*/signatures.inc")
 set_property(
     DIRECTORY
     APPEND
     PROPERTY CMAKE_CONFIGURE_DEPENDS
              ${game_version_profiles}
-             "${ISAAC_LAN_BACKEND_DIR}/entrypoints.h"
-             "${ISAAC_LAN_BACKEND_DIR}/signatures.inc"
              "${PROJECT_SOURCE_DIR}/tools/game_profiles.py"
              "${PROJECT_SOURCE_DIR}/tools/generate_game_profile.py")
 execute_process(

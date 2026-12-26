@@ -6,15 +6,8 @@ from pathlib import Path
 from game_profiles import RELEASE_BACKENDS, backend_metadata, loader_versions, source_profile
 
 
-def generate(backend, output):
-    profile = source_profile(backend)
-    output.mkdir(parents=True, exist_ok=True)
-    (output / "game-profile.json").write_text(json.dumps(profile, indent=2) + "\n")
+def profile_lines(profile):
     lines = [
-        "#pragma once",
-        '#include "engine/profile.h"',
-        "namespace isaac::engine {",
-        "namespace {",
         "constexpr RequiredSection selectedSections[] = {",
     ]
     for section in profile["sections"]:
@@ -43,11 +36,42 @@ def generate(backend, output):
     lines += [
         "    }",
         "};",
+    ]
+    return lines
+
+
+def generate(backend, output):
+    profile = source_profile(backend)
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "game-profile.json").write_text(json.dumps(profile, indent=2) + "\n")
+    lines = [
+        "#pragma once",
+        '#include "engine/profile.h"',
+        "namespace isaac::engine {",
+        "namespace {",
+        *profile_lines(profile),
         "} // namespace",
         "} // namespace isaac::engine",
         "",
     ]
     (output / "selected_game_profile.h").write_text("\n".join(lines))
+    # The single product loader dispatches both editions. Use exactly the same guards as
+    # each backend; no separate signature catalog and no loading a DLL just to reject it.
+    loader = [
+        "#pragma once",
+        '#include "engine/profile.h"',
+        "#include <string_view>",
+        "#include <stdexcept>",
+        "namespace isaac::engine {",
+        "namespace {",
+    ]
+    for edition in RELEASE_BACKENDS:
+        loader += [f"namespace loader_{edition} {{", *profile_lines(source_profile(edition)), "}"]
+    loader += ["const Profile& loaderProfile(std::string_view backend) {"]
+    for edition in RELEASE_BACKENDS:
+        loader.append(f'    if (backend == "{edition}") return loader_{edition}::selectedProfile;')
+    loader += ['    throw std::invalid_argument("Unknown backend");', "}", "}", "}", ""]
+    (output / "loader_game_profiles.h").write_text("\n".join(loader))
     versions = [
         "#pragma once",
         '#include "engine/game_version.h"',

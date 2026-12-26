@@ -12,7 +12,7 @@ struct Extension {
     HMODULE module = nullptr;
     Bootstrap bootstrap = nullptr;
     startup::Failure failure{startup::Code::extensionLoad, {}, {}, {}};
-    // Only set before loading a backend. Bootstrap failures must never resume the game.
+    // Only set before bootstrap. Bootstrap failures must never resume the game.
     bool vanilla = false;
 };
 Extension load(const std::filesystem::path& game, std::string_view baselineVersion,

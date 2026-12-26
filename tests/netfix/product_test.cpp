@@ -123,6 +123,11 @@ int wmain(int argc, wchar_t** argv) {
             require(!isaac::loader::load(lab, "0.6.3", known.data(), known.size()).vanilla,
                     "missing backend on a supported game is not a version mismatch");
             require(!fs::exists(cache) || fs::is_empty(cache), "product: nothing is cached");
+            // Only the in-memory build marker matches. Reject before loading any backend.
+            write(lab / "isaac-ng.exe", "not the expected game layout");
+            const auto wrongLayout = isaac::loader::load(lab, "0.6.3", known.data(), known.size());
+            require(wrongLayout.vanilla && !wrongLayout.module && !wrongLayout.bootstrap,
+                    "product: known marker with incompatible executable layout must run vanilla");
             std::cout << "netfix product loader: installed DLL only\n";
         } else {
             require(!current.empty() && !fs::equivalent(current, installed) &&

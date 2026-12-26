@@ -132,7 +132,8 @@ def process(args, key, run, result):
         check_game(image.data, source_profile())
         source = ROOT
     else:
-        if meta["sha256"] == baseline["baseline"]["sha256"]:
+        if meta["sha256"] == baseline["baseline"].get("sha256"):
+            check_game(image.data, source_profile())
             return "unchanged"
         data, refs = normalized(image)
         report = compare(data, refs, baseline["sites"], 2048)

@@ -37,7 +37,7 @@ class FileImage {
     }
 
   public:
-    explicit FileImage(const std::filesystem::path& path) {
+    FileImage(const std::filesystem::path& path, const engine::Profile& profile) {
         std::ifstream stream(path, std::ios::binary | std::ios::ate);
         const auto length = stream.tellg();
         if (!stream || length < 64 || length > 512 * 1024 * 1024)
@@ -63,9 +63,9 @@ class FileImage {
         const auto optionalOffset = nt + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER);
         const auto optional = read<IMAGE_OPTIONAL_HEADER32>(optionalOffset);
         if (optional.Magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC ||
-            optional.SizeOfImage < engine::profile().minimumImageSize)
+            optional.SizeOfImage < profile.minimumImageSize)
             throw std::runtime_error(std::string("Unsupported game image layout; expected ") +
-                                     version());
+                                     profile.version);
         for (unsigned i = 0; i < file.NumberOfSections; ++i) {
             const auto section = read<IMAGE_SECTION_HEADER>(
                 optionalOffset + file.SizeOfOptionalHeader + i * sizeof(IMAGE_SECTION_HEADER));
@@ -87,18 +87,17 @@ class FileImage {
                        (section.Characteristics & flags) == flags;
             });
         };
-        if (std::any_of(engine::profile().sections.begin(), engine::profile().sections.end(),
-                        [&](const auto& section) {
-                            return !covers(section.start, section.size, section.flags);
-                        }))
+        if (std::any_of(profile.sections.begin(), profile.sections.end(), [&](const auto& section) {
+                return !covers(section.start, section.size, section.flags);
+            }))
             throw std::runtime_error(std::string("Unsupported game section layout; expected ") +
-                                     version());
-        const auto markerLength = std::strlen(version());
-        const auto marker = at(engine::profile().versionRva, markerLength + 1);
-        if (std::memcmp(marker.data(), version(), markerLength) != 0 || marker.back() != '-')
+                                     profile.version);
+        const auto markerLength = std::strlen(profile.version);
+        const auto marker = at(profile.versionRva, markerLength + 1);
+        if (std::memcmp(marker.data(), profile.version, markerLength) != 0 || marker.back() != '-')
             throw std::runtime_error(
-                std::string("Unsupported game build. This extension requires ") +
-                engine::profile().name + " " + version());
+                std::string("Unsupported game build. This extension requires ") + profile.name +
+                " " + profile.version);
     }
     std::span<const unsigned char> at(std::uint32_t rva, std::size_t size) const {
         for (const auto& section : sections) {
@@ -113,11 +112,12 @@ class FileImage {
     }
 };
 } // namespace
-std::string checkFile(const std::filesystem::path& path, bool checkCode) {
+std::string checkFile(const std::filesystem::path& path, bool checkCode,
+                      const engine::Profile& profile) {
     try {
-        FileImage file(path);
+        FileImage file(path, profile);
         if (checkCode)
-            for (const auto& signature : engine::profile().signatures)
+            for (const auto& signature : profile.signatures)
                 if (!matches(signature, file.at(signature.rva, signature.bytes.size()).data()))
                     return conflict(signature);
         return {};
@@ -125,8 +125,8 @@ std::string checkFile(const std::filesystem::path& path, bool checkCode) {
         return error.what();
     }
 }
-std::string checkMemory(std::uintptr_t image) {
-    for (const auto& signature : engine::profile().signatures) {
+std::string checkMemory(std::uintptr_t image, const engine::Profile& profile) {
+    for (const auto& signature : profile.signatures) {
         std::array<unsigned char, 16> bytes{};
         SIZE_T size = 0;
         if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(image + signature.rva),

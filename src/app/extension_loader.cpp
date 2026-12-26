@@ -5,9 +5,14 @@
 #include "runtime/extension_files.h"
 // netfix-seam:begin S34 netfix product build properties
 #include "netfix/product.h"
+#ifdef NETFIX_PRODUCT
+#include "engine/build.h"
+#include "loader_game_profiles.h"
+#endif
 // netfix-seam:end S34
 #include <array>
 #include <cstring>
+#include <fstream>
 
 namespace isaac::loader {
 namespace {
@@ -53,16 +58,30 @@ Extension load(const std::filesystem::path& game, std::string_view baselineVersi
         nullptr,
         nullptr,
         {startup::Code::gameCompatibility, (game / L"isaac-ng.exe").wstring(), {}, {}}};
+    const auto maySkip = [&] {
+        if (!netfix::product::installedExtensionOnly || isolated)
+            return false;
+        std::ifstream marker(game / L".isaac-lan-install");
+        std::string identity;
+        return std::getline(marker, identity) && identity == "IsaacLAN/1";
+    };
+    auto skipped = unsupported;
+    skipped.vanilla = true;
     if (detection.ambiguous || !version) {
-        if (netfix::product::installedExtensionOnly && !isolated &&
-            std::filesystem::is_regular_file(game / L".isaac-lan-install")) {
-            auto skipped = unsupported;
-            skipped.vanilla = true;
+        if (maySkip())
             return skipped;
-        }
         if (isolated || detection.ambiguous || netfix::product::installedExtensionOnly)
             return unsupported;
     }
+#ifdef NETFIX_PRODUCT
+    // Validate before loading the native runtime. A failed bootstrap is never recoverable here.
+    if (maySkip() && std::filesystem::is_regular_file(game / L"isaac-ng.exe")) {
+        const auto& profile = engine::loaderProfile(version->backend);
+        if (!build::checkFile(game / L"isaac-ng.exe", false, profile).empty() ||
+            !build::checkMemory(reinterpret_cast<std::uintptr_t>(image), profile).empty())
+            return skipped;
+    }
+#endif
     std::filesystem::path fallback;
     updates::GameTarget target{};
     if (version) {

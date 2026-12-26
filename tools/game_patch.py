@@ -36,8 +36,10 @@ def next_profile(profile, before, after):
     pattern = r"1\.9\.[0-9]+\.[0-9]+\.J[0-9]+"
     if not re.fullmatch(pattern, new["game_build"]):
         raise ReviewRequired("Unexpected game version family")
-    if new["game_build"] == old["game_build"]:
-        raise ReviewRequired("Different image with the same build marker")
+    previous = tuple(map(int, re.findall(r"\d+", old["game_build"])))
+    current = tuple(map(int, re.findall(r"\d+", new["game_build"])))
+    if previous[:3] != current[:3] or current <= previous:
+        raise ReviewRequired("Only forward patches within the same game series are automatic")
     if before["image_base"] != after["image_base"] or sorted(before["imports"]) != sorted(
         after["imports"]
     ):
