@@ -1,4 +1,4 @@
-// The engine HUD's parts a mode hides or moves, Repentance+ (J522). Interface: netfix/hud/hud.h.
+// The engine HUD's parts a mode hides or moves, Repentance+ (J527). Interface: netfix/hud/hud.h.
 // Entry points and sites: entrypoints.h S144, signatures.inc S145, layout.h S146; the facts behind
 // them (static analysis of J522) are in outer build/tft/u5/re/notes.md sections 1-3, 8 and 9.
 //   * StatHUD (HUD + layout::hudMode::statHud): StatHUD::Update asks GetPlayerId for every player
@@ -37,27 +37,27 @@ using RenderBossBar = void(__attribute__((thiscall)) *)(void* hud, std::uint32_t
 
 constexpr int luaNil = 0;
 
-// The code bytes a mode flips (netfix/code_patch.h checks the window before every write; J522).
-// HUD::Render, `mov byte [ebp-0x6e], 1` at 0x5c3eb7: "achievements off" (a seeded run, a seed
+// The code bytes a mode flips (netfix/code_patch.h checks the window before every write; J527).
+// HUD::Render, `mov byte [ebp-0x6e], 1` at 0x5c40a7: "achievements off" (a seeded run, a seed
 // effect, mods or the debug console, an online game, a challenge) queues frame 5 of hudpickups,
 // the badge under the key counter. With 0 it is never queued; the daily (frame 8), hard (4) and
 // greed badges keep their own conditions.
 constexpr code_patch::Site achievementsBadge{"HUD.Render achievements-off badge",
-                                             0x5c3eb7,
+                                             0x5c40a7,
                                              {0xc6, 0x45, 0x92, 0x01, 0x8b, 0x86, 0x4c, 0x66, 0x02,
                                               0x00, 0x89, 0x85, 0x6c, 0xff, 0xff, 0xff},
                                              0xffff,
                                              3,
                                              0x00};
 static_assert(code_patch::valid(achievementsBadge));
-// Minimap::Update, `cmp dword [edi+8], 0x0a` at 0x5acf1b: the map key held for exactly 10 frames
+// Minimap::Update, `cmp dword [edi+8], 0x0a` at 0x5ad11b: the map key held for exactly 10 frames
 // shows the floor name banner at the bottom (Level 0x754170 -> HUD_Message::Show, no auto-hide);
 // the count starts at 1, so with 0 it never matches. The banner of a new floor (at the top, shown
 // from elsewhere) is not affected; letting go of the key still hides the main message as before.
 constexpr code_patch::Site mapKeyBanner{"Minimap.Update map-key floor banner",
-                                        0x5acf1b,
+                                        0x5ad11b,
                                         {0x83, 0x7f, 0x08, 0x0a, 0x75, 0x09, 0x6a, 0x01, 0x8b, 0xca,
-                                         0xe8, 0x46, 0x72, 0xda, 0xff, 0x8b},
+                                         0xe8, 0x46, 0x70, 0xda, 0xff, 0x8b},
                                         0xffff,
                                         3,
                                         0x00};

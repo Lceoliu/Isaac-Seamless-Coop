@@ -32,7 +32,7 @@ constexpr unsigned achievementCount = 638, counterCount = 496, availableRva = 0x
 #else
 constexpr unsigned menuOffset = 0x74cef0, countersOffset = 0x14 + 0x2bc;
 constexpr unsigned stringTableOffset = 0x4abf8, configsOffset = 0x2a950;
-constexpr unsigned achievementCount = 642, counterCount = 523, availableRva = 0x563560;
+constexpr unsigned achievementCount = 642, counterCount = 523, availableRva = 0x563740;
 #endif
 constexpr std::size_t managerSize = stringTableOffset + 0x100;
 constexpr std::array<unsigned, 34> nativeTypes{0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 13,

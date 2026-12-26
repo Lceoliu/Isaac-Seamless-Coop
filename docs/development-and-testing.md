@@ -137,6 +137,16 @@ python tools/inspect_engine.py "$ISAAC_GAME_EXE" \
 
 工具仅读取文件，报告 PE 布局、版本标记、导入和特征码候选，不启动游戏、安装 Hook 或生成可用后端。所有重叠匹配、重载及全局引用目标均保留；同名函数或唯一匹配不等于调用约定、布局和所有权已核验。报告路径必须不存在，避免覆盖旧证据。[native_image.py](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/tools/native_image.py) 提供 RVA／文件偏移转换与按 PE 重定位屏蔽的 16 字节签名采样，结果仍需人工审核。
 
+对比忏悔＋小更新时，先用已验收的版本在仓库外留一份上下文快照。Steam 覆盖游戏文件后，用同一份快照比较新版。两个输出路径都须是新文件。
+
+```powershell
+python tools/audit_game_update.py "$env:ISAAC_GAME_EXE" --snapshot --output "$env:TEMP/isaac-base.json"
+# Steam 更新后：
+python tools/audit_game_update.py "$env:ISAAC_GAME_EXE" --compare "$env:TEMP/isaac-base.json" --output "$env:TEMP/isaac-delta.json"
+```
+
+快照必须通过安装器的原版校验。它记录入口和 HUD 的校验范围、屏蔽重定位后的上下文摘要，以及全局变量的引用位置，不保存游戏机器码。默认在旧位置前后各 2048 字节内查找，重排较大时可用 `--radius` 扩大范围。优先复核 `guard_changed`、`ambiguous` 和 `unresolved`。即使显示 `moved` 或 `unchanged`，也要核对原生调用约定、对象布局和存档格式。报告不写入后端，也不作为加载器输入。
+
 菜单选角的定向检查为 `presentation.menu-characters`、`bridge.challenge_menu`、`native.character-catalog`、`native.frontend-menu` 和 `net.deferred-choice`，覆盖表／里分组、原版与 Mod 配对、个人可选范围、准备后仍未知的随机选择、延迟确认、候选集合编解码和边界校验、挑战锁定和返回大厅。实机夹具 [state_character_menu.lua](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/tests/state_character_menu.lua) 在同一对隔离进程内操作两组随机项并开局，核对双端准备后仍显示问号、开局角色分别落在已选表／里范围、双端名单与原生角色一致；需要至少一对已解锁角色，可加载 [registered_characters](https://github.com/Lceoliu/Isaac-Seamless-Coop/tree/main/tests/fixtures/registered_characters)。通过 `run_network_engine.py` 的 `--frontend --menu-start` 执行，使用受保护的隔离资料、独立端口及 `--heap-check --native-record-both`。该夹具注入菜单按键事件，物理键盘与手柄仍需单独核对。
 
 离线场景通过 [`tests/offline/lua_worker.lua`](https://github.com/Lceoliu/Isaac-Seamless-Coop/blob/main/tests/offline/lua_worker.lua) 执行生产 Lua，[离线夹具](https://github.com/Lceoliu/Isaac-Seamless-Coop/tree/main/tests/fixtures) 提供有限接口和虚拟时间。新问题优先补能复现它的离线用例，再决定原生验收范围。

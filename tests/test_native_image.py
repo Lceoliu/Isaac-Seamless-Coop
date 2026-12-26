@@ -4,6 +4,7 @@ import struct
 
 import pytest
 
+import audit_game_update as audit
 from inspect_engine import inspect
 from native_image import NativeImage, Pattern
 
@@ -144,3 +145,46 @@ def test_global_matches_keep_distinct_targets_and_outside_image_values(executabl
 def test_missing_reference_cannot_report_an_empty_success(executable, tmp_path):
     with pytest.raises(ValueError, match="Reference checkout"):
         inspect(executable, tmp_path / "missing")
+
+
+def test_update_audit_masks_only_relocation_slots(executable):
+    image = NativeImage(executable)
+    data, refs = audit.normalized(image)
+    assert data[0x1022:0x1026] == bytes(4)
+    assert data[0x1020:0x1022] == bytes.fromhex("558b")
+    assert data[0x1026:0x1028] == bytes.fromhex("9090")
+    assert refs[0x1022] + image.pe.OPTIONAL_HEADER.ImageBase == 0xDDCCBBAA
+
+
+def test_update_audit_distinguishes_shift_and_guard_change():
+    block = bytes(range(224))
+    sites = audit.reference(block, {}, {"update": 112}, [{"rva": 112, "mask": 0xFFFE}])
+    later = bytearray(bytes(29) + block)
+    later[141] ^= 1  # intentionally masked
+    result = audit.compare(later, {}, sites, 32)["sites"]["update"]
+    assert result == {"before": 112, "candidates": [141], "status": "moved"}
+    later[142] ^= 1
+    assert audit.compare(later, {}, sites, 32)["counts"] == {"guard_changed": 1}
+    assert audit.compare(later, {}, sites, 20)["counts"] == {"unresolved": 1}
+
+
+def test_update_audit_keeps_repeated_code_ambiguous():
+    block = bytes(range(224))
+    sites = audit.reference(block, {}, {"entry": 112}, [])
+    result = audit.compare(block + block, {}, sites, 300)["sites"]["entry"]
+    assert result["status"] == "ambiguous"
+    assert result["candidates"] == [112, 336]
+    assert audit.compare(bytes(512), {}, sites, 300)["counts"] == {"unresolved": 1}
+
+
+def test_update_audit_intersects_independent_global_references():
+    first = bytes(range(224))
+    last = first[::-1]
+    sites = audit.reference(first + last, {112: 400, 336: 400}, {"manager": 400}, [])
+    # One extra copy of the first load refers to a different global.
+    data = first + first + last
+    refs = {112: 440, 336: 420, 560: 420}
+    result = audit.compare(data, refs, sites, 300)["sites"]["manager"]
+    assert result == {"before": 400, "candidates": [420], "status": "moved"}
+    refs[560] = 430
+    assert audit.compare(data, refs, sites, 300)["counts"] == {"ambiguous": 1}

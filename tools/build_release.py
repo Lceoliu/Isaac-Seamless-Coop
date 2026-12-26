@@ -29,7 +29,7 @@ def release(build_directories, output, tag):
         payload = build_bundle(build_directories, staging / name, strip_binaries=True)
         packed = staging / archive.name
         with ZipFile(packed, "w", compression=ZIP_DEFLATED, compresslevel=9) as zipped:
-            for path in sorted((staging / name).rglob("*")):
+            for path in sorted((staging / name).rglob("*"), key=Path.as_posix):
                 if path.is_file():
                     zipped.write(path, path.relative_to(staging).as_posix())
         digest = hashlib.sha256(packed.read_bytes()).hexdigest()

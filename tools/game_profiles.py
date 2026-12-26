@@ -82,6 +82,15 @@ def backend_metadata(backend=DEFAULT_BACKEND, *, root=ROOT):
     return profile
 
 
+def entrypoint_rvas(backend, *, root=ROOT):
+    directory = root / "src/engine/versions" / backend
+    header = (directory / "entrypoints.h").read_text()
+    return {
+        name: int(rva, 16)
+        for name, rva in re.findall(r"std::uint32_t (\w+) = (0x[0-9a-f]+);", header)
+    }
+
+
 def source_profile(backend=DEFAULT_BACKEND, *, root=ROOT):
     profile = backend_metadata(backend, root=root)
     directory = root / "src/engine/versions" / backend
@@ -89,8 +98,7 @@ def source_profile(backend=DEFAULT_BACKEND, *, root=ROOT):
         raise ValueError(f"Native backend is not implemented: {backend}")
     if "presentation" not in profile:
         raise ValueError("Backend requires presentation resource metadata")
-    header = (directory / "entrypoints.h").read_text()
-    addresses = dict(re.findall(r"std::uint32_t (\w+) = (0x[0-9a-f]+);", header))
+    addresses = entrypoint_rvas(backend, root=root)
     source = (directory / "signatures.inc").read_text()
     entries = re.findall(
         rf'\{{{re.escape(backend)}::entry::(\w+),\s*"([^"\n]+)",\s*\{{([^}}]+)\}},\s*(0x[0-9a-f]+)\}}',
@@ -113,7 +121,7 @@ def source_profile(backend=DEFAULT_BACKEND, *, root=ROOT):
         signatures.append(
             {
                 "name": name,
-                "rva": int(addresses[entry], 16),
+                "rva": addresses[entry],
                 "bytes": data.hex(),
                 "mask": int(mask, 16),
             }

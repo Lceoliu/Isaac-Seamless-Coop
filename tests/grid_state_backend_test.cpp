@@ -13,7 +13,7 @@ constexpr unsigned gameGlobal = isaac::engine::repentance_plus::globals::game, g
 constexpr unsigned railOffset = 0x7488, extraSprite = 0x27c;
 constexpr unsigned removeEntry =
     isaac::engine::repentance_plus::entry::roomRemoveGridEntityImmediate;
-constexpr unsigned makeEntry = 0x3fd3a0;
+constexpr unsigned makeEntry = 0x3fd460;
 #endif
 struct lua_State {
     int top = 0;
